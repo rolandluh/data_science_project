@@ -12,6 +12,7 @@ Diagnostic only: existing outputs and the current target are unchanged. Generate
 - Power class: DC if any member has max_electric_power ≥ 50 kW, else AC (0 kept sites have no power value and count as AC). Mixed sites are not split (the decision record §75 splits them; this pilot follows the pilot brief).
 - Size class = time-weighted median of live points over valid days.
 - Consistency check: 197,981 counted site-days of single-station sites; 99.98% found in `auslastung_taeglich_bw.parquet`; largest absolute difference in observed, charging or capacity hours: 0.0000 h.
+- Code change for reuse: in `src/extract_occupancy.py` the status-interval rules (hold, delta switch, outages) were moved out of `_hourly` and the main loop into `_feed_timeline`, `_status_intervals` and `iter_status_intervals`, and `_read_week` can also collect station geometries. `save_daily_occupancy` output is unchanged: its daily and station tables were identical before and after the change on weeks 33–35 (checked once when the change was made, not by this run).
 
 ## 1. Site counts
 

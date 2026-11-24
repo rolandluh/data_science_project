@@ -616,6 +616,11 @@ def write_report(path, mode, ctx):
         "(the decision record §75 splits them; this pilot follows the pilot brief).",
         "- Size class = time-weighted median of live points over valid days.",
         _check_line(ctx["check"]),
+        "- Code change for reuse: in `src/extract_occupancy.py` the status-interval rules (hold, delta switch, "
+        "outages) were moved out of `_hourly` and the main loop into `_feed_timeline`, `_status_intervals` and "
+        "`iter_status_intervals`, and `_read_week` can also collect station geometries. `save_daily_occupancy` "
+        "output is unchanged: its daily and station tables were identical before and after the change on weeks "
+        "33–35 (checked once when the change was made, not by this run).",
         "",
         "## 1. Site counts",
         "",
