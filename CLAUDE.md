@@ -41,6 +41,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 | `save_osm_road_points()` | `strassenpunkte_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): junctions, rest areas, services |
 | `save_osm_pois()` | `poi_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): supermarket, retail, office, industrial, hospital, university |
 | `save_osm_substations()` | `umspannwerke_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): `power=substation` |
+| `save_osm_power_lines()` | `stromleitungen_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): `power=line` ways; `max_voltage_kv` parsed from `voltage` |
 | `save_historic_stations()` | `historie_bw.geojson` | MobiData BW history snapshot |
 | `save_daily_occupancy()` (`src/extract_occupancy.py`) | `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet` | Weekly history parquet: time-weighted occupancy per BW station and day |
 | `save_occupancy_workbook()` (`src/extract_occupancy.py`) | `auslastung_bw.xlsx` | Daily / weekly / weekday / per-station occupancy report |

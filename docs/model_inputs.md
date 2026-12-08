@@ -70,8 +70,11 @@ Exclude the 22,422 OSM sites tagged `access=private` (also in the combined file)
 | Data | Usable features |
 |---|---|
 | `umspannwerke_osm_bw.geojson` (12,867 substations) | Distance to the nearest substation, by type and voltage (21% filled) |
+| `stromleitungen_osm_bw.geojson` (5,715 line segments, 8,125 km) | Distance to the nearest high-voltage line: `max_voltage_kv` readable for 98%; 7,940 km are ≥ 110 kV (110 / 220 / 380 kV) |
 
 This is a rough proxy for grid connection. It shows where substations are, not their spare capacity. Filter by type first: 6,100 are `minor_distribution` and 5,667 have no type.
+
+Local distribution transformers (Ortsnetzstationen) are mostly mapped as `power=substation` + `substation=minor_distribution` in the substation file; use those for a distribution-grid distance (`power=transformer` is too sparsely mapped in BW and is not extracted). `power=line` holds the high-voltage network; medium-voltage lines (`power=minor_line`, `power=cable`) are not extracted. 55 line segments carry `voltage=0` (`max_voltage_kv` = 0).
 
 ## Aggregation and boundaries
 
