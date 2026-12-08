@@ -23,3 +23,8 @@ logs/
 # Claude Code personal settings
 CLAUDE.local.md
 .claude/settings.local.json
+
+# Database and hosting: secrets never go into git (docs/database.md)
+.env*
+.vercel/
+node_modules/

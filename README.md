@@ -13,9 +13,12 @@ app/                  Frontend (static HTML/JS, Leaflet + OpenStreetMap tiles)
 data/
   raw/                Downloaded source files (git-ignored)
   processed/          Files the map reads (git-ignored)
-docs/                 Project outline
+docs/                 Project outline; database and hosting: docs/database.md
+mockup/               Concept mock-up of the site recommender (mockup/README.md)
+api/                  Server program that reads the mock-up data from the database (on Vercel)
 src/
   extract.py          Download and prepare all data
+  load_database.py    Copy data/processed into the project database
   extract_traffic.py  Prepare traffic volumes
   run_pipeline.py     Empty placeholder for the full pipeline
   prepare.py, validate.py, analyze.py, evaluate.py   Empty placeholders
@@ -54,6 +57,10 @@ Data source details: `docs/data_*.md` (one file per source) and `docs/data_sourc
 2. Create the processed data: `python src/extract.py` (downloads the raw files if missing; the first run takes a while)
 3. Start the map from the project root: `python -m http.server 8000`
 4. Open http://localhost:8000/app/
+
+**Database and hosted mock-up:** all processed data is also in a Postgres database (Neon, set up through Vercel), and
+the mock-up on Vercel reads its data from there. Setup, the connection string (never in git) and how to load new data:
+`docs/database.md`.
 
 The history download is separate and large (about 20 GB for all weeks in 2026). Run it only when needed: `download_historic_weeks()` in `src/extract.py`.
 

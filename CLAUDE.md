@@ -63,6 +63,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 - Branch protections (PR required, signed commits)
 - Never push to main, always create a branch first, and then commit thourgh it and create a pull request
 - Commit messages don't include claude participation
+- Never commit secrets: the database connection string lives only in Vercel and in `.env.local` (git-ignored, like `.vercel/`). Check `git diff --cached` for `postgres://` before pushing (`docs/database.md`)
 
 ## Analysis phase (demand estimation → recommendation → spatial optimization)
 

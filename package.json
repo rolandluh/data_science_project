@@ -1,0 +1,12 @@
+{
+  "name": "ev-charging-site-recommender",
+  "private": true,
+  "type": "module",
+  "description": "Serverless API that serves the mock-up data from the project database (see docs/database.md)",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
+  }
+}

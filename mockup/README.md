@@ -17,6 +17,10 @@ python src/serve.py         # http://localhost:8000/mockup/
 - `data/raw/vg250.zip` (BKG boundaries, downloaded by `src/extract.py`);
 - geopandas, scikit-learn and pyarrow (all in `requirements.txt`).
 
+**Online (Vercel) the page reads the same data from the project database** through `api/mockup/[name].js`, so no data
+files are uploaded. After generating new files, load them into the database too: see `docs/database.md`. The page
+uses the database when `/api/mockup/` answers and the files otherwise.
+
 If an input is missing, the script stops and names it. It follows the pipeline pattern: each `save_*()` skips if its output exists **and** was written by the current `DATA_VERSION`; files from an older version are regenerated, so after pulling new mock-up code just run the script again. The page checks the same version and says which files are missing or outdated.
 
 ## What is real, what is synthetic
@@ -140,3 +144,4 @@ spacing_m: { AC, DC },  max_points: { AC, DC }
 
 - `mockup/index.html`, `mockup/mockup.css` (only additions on top of `../app/style.css`), `mockup/mockup.js` (ES module; reuses `app/js/util.js`, `status.js`, `errorlog.js`), `mockup/explain.json`
 - `src/mockup_data.py`: data generator
+- `api/mockup/[name].js`: the same data from the project database, for the hosted version (`docs/database.md`)

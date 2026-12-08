@@ -1,11 +1,15 @@
 // Concept mock-up of the EV charging site recommender.
 // Reads the browser-sized files written by src/mockup_data.py (schema: mockup/README.md), runs the v1 optimizer
 // (decision record §9) live on every input change, and explains every input and output with info points (explain.json).
+// Data source: the project database through api/mockup/[name].js when that API answers (on Vercel), otherwise the
+// files in data/processed (local server, GitHub Pages). Both give the same JSON; see docs/database.md.
 import "../app/js/errorlog.js";
 import { byId, escapeHtml, num, classIndex, storage } from "../app/js/util.js";
 import { loadJSON, toast } from "../app/js/status.js";
 
 const DATA = "../data/processed/mockup/";
+const API = "/api/mockup/";
+const MOCKUP_TABLES = "mockup_candidates mockup_kreise mockup_cells mockup_overused mockup_places mockup_stations mockup_settings";
 const LOAD_ID = Date.now();
 const DATA_VERSION = 4; // must match DATA_VERSION in src/mockup_data.py
 const FILES = ["candidates", "cells", "stations", "overused", "sizing", "scenarios", "defaults", "places"];
@@ -174,9 +178,35 @@ let kreisFeatures = []; // index-aligned with D.candidates.kreise
 let factors = null; // { "2030": Float32Array per Kreis index, "2035": ... }
 const places = new Map(); // datalist label -> [lat, lon]
 
+let source = "files"; // "database" when the API answers
+
 function fatal(message) {
   byId("fatal-text").innerHTML = message;
+  if (source === "database") {
+    byId("fatal-command").textContent = `python src/mockup_data.py\nuv run src/load_database.py --only ${MOCKUP_TABLES}`;
+  }
   byId("fatal").hidden = false;
+}
+
+// The API exists only where it is deployed (Vercel, or `vercel dev`). "Not found" means there is no API here, so the
+// files are read; any other answer means the API is there, and its errors are shown instead of hidden by the files.
+async function detectSource() {
+  try {
+    const response = await fetch(`${API}defaults`);
+    return response.status === 404 ? "files" : "database";
+  } catch (error) {
+    return "files";
+  }
+}
+
+// One data set from the API. Tables with many rows come in parts (Vercel answers are at most 4.5 MB); join them here.
+async function loadFromApi(name, label) {
+  const { part, parts = 1, ...data } = await loadJSON(`${API}${name}`, label);
+  if (parts > 1) {
+    const rest = await Promise.all(Array.from({ length: parts - 1 }, (_, i) => loadJSON(`${API}${name}?part=${i + 1}`, label)));
+    data.rows = data.rows.concat(...rest.map((answer) => answer.rows));
+  }
+  return data;
 }
 
 async function loadAll() {
@@ -185,21 +215,30 @@ async function loadAll() {
     toast("Info texts (mockup/explain.json) could not be loaded; info points stay empty.");
     return {};
   });
-  // Query string per page load: regenerated files are never hidden by the browser cache
-  const results = await Promise.allSettled(FILES.map((name) => loadJSON(`${DATA}${name}.json?load=${LOAD_ID}`, `${name}.json`)));
+  source = await detectSource();
+  const fromDatabase = source === "database";
+  // Files: query string per page load, so regenerated files are never hidden by the browser cache
+  const load = (name) => (fromDatabase
+    ? loadFromApi(name, `${name} (database)`)
+    : loadJSON(`${DATA}${name}.json?load=${LOAD_ID}`, `${name}.json`));
+  const results = await Promise.allSettled(FILES.map(load));
   const missing = FILES.filter((name, i) => results[i].status === "rejected");
   if (missing.length) {
     results.forEach((result) => result.status === "rejected" && console.error("Mock-up data", result.reason));
-    fatal(`Could not load ${missing.map((name) => `<code>data/processed/mockup/${name}.json</code>`).join(", ")}. ` +
-      "The data folder is not in git; generate it on this computer:");
+    fatal(fromDatabase
+      ? `Could not load ${missing.map((name) => `<code>${name}</code>`).join(", ")} from the project database ` +
+        "(details in the browser console and the Vercel log). Generate the mock-up files and load them into the database:"
+      : `Could not load ${missing.map((name) => `<code>data/processed/mockup/${name}.json</code>`).join(", ")}. ` +
+        "The data folder is not in git; generate it on this computer:");
     return false;
   }
   D = Object.fromEntries(FILES.map((name, i) => [name, results[i].value]));
   const outdated = FILES.filter((name) => (D[name].meta || {}).version !== DATA_VERSION);
   if (outdated.length) {
     console.error("Mock-up data outdated", outdated);
-    fatal(`${outdated.map((name) => `<code>${name}.json</code>`).join(", ")} ${outdated.length === 1 ? "was" : "were"} made by an older version of the generator. ` +
-      "Run it again; it rewrites only the outdated files:");
+    fatal(`${outdated.map((name) => `<code>${name}${fromDatabase ? "" : ".json"}</code>`).join(", ")} ` +
+      `${outdated.length === 1 ? "was" : "were"} made by an older version of the generator. ` +
+      (fromDatabase ? "Run it again and load the new files into the database:" : "Run it again; it rewrites only the outdated files:"));
     return false;
   }
   return true;
@@ -1096,9 +1135,10 @@ function renderLegend() {
   byId("legend").innerHTML = blocks.join("");
 }
 
-// Context layers from data/processed (real); failures only cost the outline, not the mock-up
+// Context layers from data/processed or the database (real); failures only cost the outline, not the mock-up
 function loadContext() {
-  loadJSON("../data/processed/laender.geojson", "state borders")
+  const fromDatabase = source === "database";
+  loadJSON(fromDatabase ? `${API}state-bw` : "../data/processed/laender.geojson", "state borders")
     .then((data) => {
       const bw = data.features.find((feature) => feature.properties.AGS === "08");
       if (!bw) return;
@@ -1108,7 +1148,7 @@ function loadContext() {
       themeChanged();
     })
     .catch((error) => console.error("Could not load laender.geojson", error));
-  return loadJSON("../data/processed/kreise_bw.geojson", "Kreis boundaries")
+  return loadJSON(fromDatabase ? `${API}kreise-bw` : "../data/processed/kreise_bw.geojson", "Kreis boundaries")
     .then((data) => {
       const index = Object.fromEntries(D.candidates.kreise.map((k, i) => [k.ags, i]));
       kreisFeatures = new Array(D.candidates.kreise.length).fill(null);
@@ -1122,8 +1162,10 @@ function loadContext() {
       styleKreise();
     })
     .catch((error) => {
-      console.error("Could not load kreise_bw.geojson", error);
-      toast("Kreis boundaries (data/processed/kreise_bw.geojson) are missing: run python src/extract.py. Kreis selection still works from the list.");
+      console.error("Could not load the Kreis boundaries", error);
+      toast(fromDatabase
+        ? "Kreis boundaries could not be read from the database (table kreise_bw). Kreis selection still works from the list."
+        : "Kreis boundaries (data/processed/kreise_bw.geojson) are missing: run python src/extract.py. Kreis selection still works from the list.");
     });
 }
 

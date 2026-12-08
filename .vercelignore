@@ -1,0 +1,11 @@
+# What `vercel deploy` uploads: only the mock-up, the shared app scripts and styles it uses, and the API.
+# Everything else (data, documents, literature, notes, secrets) stays on this computer.
+/*
+!/api
+!/app
+!/mockup
+!/package.json
+!/package-lock.json
+!/vercel.json
+# The data map (app/index.html) needs the files in data/processed, which are not uploaded
+/app/index.html
