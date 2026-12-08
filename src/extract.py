@@ -541,6 +541,7 @@ OSM_ROADS_OUT = Path("data/processed/strassen_osm_bw.geojson")
 OSM_ROAD_POINTS_OUT = Path("data/processed/strassenpunkte_osm_bw.geojson")
 OSM_POIS_OUT = Path("data/processed/poi_osm_bw.geojson")
 OSM_SUBSTATIONS_OUT = Path("data/processed/umspannwerke_osm_bw.geojson")
+OSM_POWER_LINES_OUT = Path("data/processed/stromleitungen_osm_bw.geojson")
 OSM_KEYS = ("highway", "power", "shop", "office", "amenity", "landuse")
 OSM_ROAD_TYPES = {"motorway", "trunk", "primary"}
 OSM_RETAIL_SHOPS = {"mall", "department_store", "doityourself", "furniture", "electronics", "garden_centre"}
@@ -565,6 +566,21 @@ def _osm_poi_category(tags):
     return None
 
 
+def _max_voltage_kv(voltage):
+    """Highest voltage in kV from an OSM voltage tag such as "110000;20000", or None if it can't be read."""
+    values = []
+    for part in (voltage or "").split(";"):
+        try:
+            values.append(float(part.strip()) / 1000)
+        except ValueError:
+            continue
+    return max(values) if values else None
+
+
+def _way_coords(way):
+    return [(node.lon, node.lat) for node in way.nodes if node.location.valid()]
+
+
 def _classify_osm_point(tags):
     """Return (layer, properties) for an OSM node or area, or None if it is not needed."""
     highway = tags.get("highway")
@@ -585,14 +601,14 @@ def _classify_osm_point(tags):
 
 @lru_cache(maxsize=1)
 def _read_osm():
-    """Read roads, road points, POIs and substations from the PBF in one pass (several minutes)."""
+    """Read roads, road points, POIs, substations and power lines from the PBF in one pass (several minutes)."""
     import osmium
     import shapely
 
     if not OSM_PBF_PATH.exists():
         urllib.request.urlretrieve(OSM_PBF_URL, OSM_PBF_PATH)
 
-    layers = {"roads": [], "road_points": [], "pois": [], "substations": []}
+    layers = {"roads": [], "road_points": [], "pois": [], "substations": [], "power_lines": []}
     wkb = osmium.geom.WKBFactory()
     broken_areas = 0
     # Tag filtering runs in C++, so Python only sees the objects that can match
@@ -606,12 +622,21 @@ def _read_osm():
         if obj.is_way():
             highway = obj.tags.get("highway")
             if highway in OSM_ROAD_TYPES:
-                coords = [(node.lon, node.lat) for node in obj.nodes if node.location.valid()]
+                coords = _way_coords(obj)
                 if len(coords) >= 2:
                     layers["roads"].append((shapely.LineString(coords), {
                         "osm_id": obj.id, "highway": highway, "ref": obj.tags.get("ref"),
                         "name": obj.tags.get("name"), "maxspeed": obj.tags.get("maxspeed"),
                         "lanes": obj.tags.get("lanes"),
+                    }))
+            elif obj.tags.get("power") == "line":
+                coords = _way_coords(obj)
+                if len(coords) >= 2:
+                    voltage = obj.tags.get("voltage")
+                    layers["power_lines"].append((shapely.LineString(coords), {
+                        "osm_id": obj.id, "voltage": voltage, "max_voltage_kv": _max_voltage_kv(voltage),
+                        "cables": obj.tags.get("cables"), "circuits": obj.tags.get("circuits"),
+                        "operator": obj.tags.get("operator"), "name": obj.tags.get("name"),
                     }))
         elif obj.is_node():
             match = _classify_osm_point(obj.tags)
@@ -644,8 +669,13 @@ def _save_osm_layer(layer, out_path, predicate="within"):
     # The Geofabrik extract reaches slightly beyond the state border
     states = gpd.read_file(STATES_OUT)
     features = gpd.sjoin(features, states[states["AGS"] == "08"][["geometry"]], predicate=predicate)
+    if features.empty:
+        raise ValueError(f"no OSM {layer} features found in BW; {OSM_PBF_PATH} may be broken, delete it to download it again")
     features.drop(columns="index_right").to_file(out_path, driver="GeoJSON")
     print(f"{len(features)} OSM {layer} features saved to {out_path}")
+    if "max_voltage_kv" in features:
+        voltage = features["max_voltage_kv"]
+        print(f"  voltage readable for {voltage.notna().mean():.0%}; >= 110 kV: {(voltage >= 110).sum()}, max {voltage.max():.0f} kV")
 
 
 def save_osm_roads():
@@ -663,6 +693,11 @@ def save_osm_pois():
 
 def save_osm_substations():
     _save_osm_layer("substations", OSM_SUBSTATIONS_OUT)
+
+
+def save_osm_power_lines():
+    # Lines crossing the border stay whole
+    _save_osm_layer("power_lines", OSM_POWER_LINES_OUT, predicate="intersects")
 
 
 HIST_WEEK_URL = "https://mobidata-bw.de/daten/historisierung/woche/{year}/{week}_89fb3a0b-cc42-48a6-b17a-8f1b46abccf1.csv.gz"
@@ -702,6 +737,7 @@ def main():
     save_osm_road_points()
     save_osm_pois()
     save_osm_substations()
+    save_osm_power_lines()
     save_traffic_counters()
     save_daily_occupancy()
     save_occupancy_workbook()
