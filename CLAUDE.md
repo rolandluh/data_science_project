@@ -41,6 +41,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 | `save_osm_road_points()` | `strassenpunkte_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): junctions, rest areas, services |
 | `save_osm_pois()` | `poi_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): supermarket, retail, office, industrial, hospital, university |
 | `save_osm_substations()` | `umspannwerke_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): `power=substation` |
+| `save_osm_power_lines()` | `stromleitungen_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): `power=line` ways; `max_voltage_kv` parsed from `voltage` |
 | `save_historic_stations()` | `historie_bw.geojson` | MobiData BW history snapshot |
 | `save_daily_occupancy()` (`src/extract_occupancy.py`) | `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet` | Weekly history parquet: time-weighted occupancy per BW station and day |
 | `save_occupancy_workbook()` (`src/extract_occupancy.py`) | `auslastung_bw.xlsx` | Daily / weekly / weekday / per-station occupancy report |
@@ -76,5 +77,6 @@ The pipeline and map exist; the model is the main open piece (see `todos.md`). P
 - Say when unsure or when a claim isn't backed by our data or `literature/`. Don't invent citations or numbers.
 - Every model or output needs a validation: baseline comparison, time split and/or spatial hold-out, sensitivity check.
 - Grading rewards automation, error handling, validation and readable documentation. Prefer scripts in `src/` over notebooks, and plug new steps into the existing structure (`prepare.py`, `analyze.py`, `evaluate.py`, `validate.py`, `run_pipeline.py` are currently stubs).
+- No abbreviations or acronyms in explanations. Write terms out in full (RF = Random forest, AUC = Area under curve). Only explain technical terms if i ask to do so.
 
 Project skills and a review subagent live in `.claude/` (`methodology-review`, `validation-design`, `pipeline-step`, `decide`, `method-reviewer`). Personal overrides go in `CLAUDE.local.md` / `.claude/settings.local.json` (git-ignored).
