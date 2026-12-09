@@ -1,0 +1,207 @@
+"""All tunable values of the demand model, sizing, profit check and optimizer, in one place.
+
+Every value names its source: a section of the decision records (`notes and concepts/demand_estimation_v1.md`,
+`demand_estimation_v2.md`, cited as v1 §x / v2 §x) or the v2 cost table (v2 §9, "Cost and revenue assumptions").
+Change values here only; the pipeline writes the ones the app needs into `data/processed/app/defaults.json`,
+so the frontend never keeps its own copy.
+
+Status tags in comments: decided = agreed in the decision record; assumed = our choice; RECHECK = must be checked again.
+
+HOW TO APPLY A CHANGE (each block below has a "RERUN:" line)
+- Steps skip outputs that already exist, so a changed value only takes effect after --rebuild deletes the outputs
+  of the first step that reads it; that step and every later step are then computed again:
+      python src/run_pipeline.py --rebuild --from <step>        (asks before deleting; add --yes to skip the question)
+- Steps in order: extract -> prepare -> analyze -> evaluate -> validate -> predict -> optimize -> app_data.
+  No parameter here needs `extract` again.
+- Then reload the page (http://localhost:8000/app/); the server does not need a restart.
+- Cost and price values can also be changed in the page itself (Budget -> Detailed), without any rerun: the values
+  here are only the defaults the page starts with.
+"""
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+# Do not change: every script and the page (app/app.js) expect these folders.
+PROCESSED = Path("data/processed")
+RAW = Path("data/raw")
+MODEL_DIR = PROCESSED / "model"  # site table, features, model, predictions (Parquet / joblib)
+APP_DATA_DIR = PROCESSED / "app"  # browser-sized JSON read by app/ (same format as the former mock-up files)
+RESULTS_DIR = Path("docs/results")  # generated reports (metrics, diagnostics, sensitivity)
+METRIC_CRS = "EPSG:25832"  # metres, used for every distance
+VG250_ZIP = RAW / "vg250.zip"
+
+# ---------------------------------------------------------------------------
+# Sample and site table (v1 §2)
+# ---------------------------------------------------------------------------
+# RERUN: python src/run_pipeline.py --rebuild --from prepare     (~17 min, retrains the model)
+MIN_VALID_DAYS = 14  # a station (and a site part) needs at least this many valid days (v1 §2, decided)
+DC_KW = 50  # max power >= 50 kW = DC (v1 §2, decided)
+SITE_RADIUS_M = 50  # stations within 50 m form one site, single linkage (v1 §2, decided)
+REGISTER_MATCH_M = 50  # register rows within 50 m of a site give its opening date (v1 §2, decided)
+OWN_SITE_M = 50  # register points within 50 m count as the site's own points and are left out of competition (v1 §4)
+
+# ---------------------------------------------------------------------------
+# Features (v1 §4)
+# ---------------------------------------------------------------------------
+# RERUN: python src/run_pipeline.py --rebuild --from prepare     (~17 min, retrains the model)
+RESIDENTS_M = 1000  # residents, income, home-charging share: 1 km disc (decided)
+DESTINATIONS_M = 500  # OSM destinations: 500 m disc (decided)
+POI_CATEGORIES = ["supermarket", "retail", "office", "industrial", "hospital", "university"]  # all categories in poi_osm_bw
+ROAD_LENGTH_M = 1000  # major-road length within 1 km (decided)
+MAX_DISTANCE_M = 20_000  # distances are capped here (beyond it "far" carries no more information; assumed)
+LINE_SAMPLE_M = 25  # lines are sampled every 25 m for distances and lengths (error at most ~12 m; assumed)
+COMPETITION_RADII_M = [500, 1000, 5000]  # next door / local / wider market (decided)
+SUBSTATION_COUNT_M = 5000  # substations counted within 5 km (grid feature, requested 9 Dec 2026)
+HV_LINE_MIN_KV = 110  # "high-voltage line" = power line with max voltage >= 110 kV
+CANDIDATE_AGE_DAYS = 365  # candidates are scored at a fixed mature age of 1 year (v1 §4, decided)
+CELL_PARKING_DEFAULT = "surface"  # site attributes for 500 m cells (explicit defaults, v1 §9)
+CELL_FEE_DEFAULT = "no"
+
+# Operator groups (v1 §4, decided): EnBW own group, rest by data rule on feed stations
+# RERUN: python src/run_pipeline.py --rebuild --from prepare     (~17 min)
+OPERATOR_MIN_STATIONS = 20  # operators with fewer feed stations fall into "other"
+OPERATOR_FAST_DC_SHARE = 0.5  # DC share >= 0.5 -> fast-charging network
+OPERATOR_CITY_SPREAD_KM = 15  # RMS distance to the operator's centroid < 15 km -> city operator
+OPERATOR_REGIONAL_SPREAD_KM = 50  # < 50 km -> regional, else statewide
+OPERATOR_GROUPS = ["enbw", "fast_network", "city", "regional", "statewide", "other"]
+
+# ---------------------------------------------------------------------------
+# Model and validation (v1 §5, §8; v2 §4, §5)
+# ---------------------------------------------------------------------------
+# RERUN: python src/run_pipeline.py --rebuild --from analyze     (~16 min)
+#        except NEW_SITE_CUT -> --from prepare (the site table stores the sums before / after the cut),
+#        and the evaluation block further down.
+SEED = 2026
+BLOCK_M = 2000  # spatial block size for cross-validation (v1 §8, decided)
+N_FOLDS = 5  # outer folds (decided)
+N_REPEATS = 5  # repeated block partitions (decided)
+INNER_FOLDS = 3  # inner tuning folds, also 2 km blocks (assumed; keeps one training run under ~30 min)
+N_TREES = 300  # trees per forest; more trees never hurt, only cost time, so the number is fixed (assumed)
+TUNE_TREES = 150  # trees inside the inner tuning folds (ranks the grid the same, half the time; assumed)
+PARAM_GRID = {"max_features": [0.33, 0.6], "min_samples_leaf": [2, 5, 10, 20]}  # small tuning grid (v1 §5); 5 was the edge of [5, 20]
+MONOTONE_COMPETITION = True  # NO EFFECT, documentation only: the constraint is set per variant in VARIANTS (v2 §4, decided 9 Dec 2026)
+# Model variants compared in cross-validation (v2 §8 competition check; v1 §10 sample weights by sqrt(valid days)).
+# The tuned parameters of the main variant are reused by the others (keeps one run under ~30 min).
+# Each other variant differs from the main one in one setting only, so each comparison isolates one choice:
+# main vs unconstrained_weighted = the monotone constraint, main vs monotone = the sample weights.
+VARIANTS = {
+    "monotone_weighted": {"monotone": True, "weighted": True},
+    "unconstrained_weighted": {"monotone": False, "weighted": True},
+    "monotone": {"monotone": True, "weighted": False},
+}
+# Main variant, feeds the app. Sample weights sqrt(valid days) decided 9 Dec 2026: a site's mean occupancy is measured
+# more reliably the more days it has, so long-observed sites count more (the square root keeps them from dominating)
+MAIN_VARIANT = "monotone_weighted"
+NEW_SITE_CUT = "2026-07-01"  # combined new-site + later-months test (v1 §8, decided)
+NEW_SITE_TRAIN_OPENED_BEFORE = "2025-01-01"
+NEW_SITE_TEST_OPENED_FROM = "2025-01-01"
+# Evaluation (src/evaluate.py). RERUN: python src/run_pipeline.py --only evaluate   (~1 min; reports only, the page is unchanged)
+TOP_SHARE = 0.20  # "top" sites for the AUC metric (v1 §8, decided)
+TOP_K = [50, 100]  # lift and precision at k per class (assumed)
+KNN_K = 5  # kNN baseline (v1 §8, decided)
+HOME_CHARGING_RATE = 0.9  # NO EFFECT here: the supply-gap baseline uses nachfrage_luecke_500m_bw.json, whose rate is set in src/extract.py (v1 §8)
+
+RESULTS_PLOTS = RESULTS_DIR  # NO EFFECT: not read by any script (plots go to RESULTS_DIR)
+
+# Diagnostics (src/validate.py)
+# RERUN for the low-confidence rule (DISTANCE_BINS_M, MIN_BIN_SITES, RELIABLE_*):
+#        python src/run_pipeline.py --rebuild --from validate    (~3 min; sets the low-confidence distance of the page)
+# RERUN for PD_FEATURES, PD_SAMPLE, COMPARE_FEATURES: python src/run_pipeline.py --only validate   (report only)
+DISTANCE_BINS_M = [0, 250, 500, 1000, 2000, 3000, 5000, 10000, 1e9]  # error vs distance to the nearest training site
+MIN_BIN_SITES = 30  # a distance bin needs at least this many sites per repeat to count as well populated (assumed)
+RELIABLE_MAE_FACTOR = 1.25  # a bin is reliable while its error is at most 1.25 x the error below 1 km (assumed)
+RELIABLE_SPEARMAN_FACTOR = 0.75  # ... and its rank correlation at least 0.75 x the one below 1 km (decided 9 Dec 2026; added
+# 9 Dec 2026: the error hardly grows with distance while the ranking degrades, 0.55 below 250 m -> 0.31 at 5-10 km;
+# with 0.5 every populated bin passed. Judgement: the ranking may lose at most a quarter of its quality)
+PD_FEATURES = ["points_500m", "points_1km", "points_5km", "kw_1km", "dist_station_m", "dist_dc_station_m"]
+PD_SAMPLE = 1000  # sites used for partial dependence curves
+COMPARE_FEATURES = ["residents_1km", "income_1km", "ev_share_5km", "house_share_1km", "poi_supermarket_500m",
+                    "poi_retail_500m", "poi_office_500m", "dist_major_road_m", "dist_motorway_m", "points_1km",
+                    "dist_station_m", "dist_substation_m"]  # feed vs register comparison
+
+# Low-confidence flag (v1 §7): far from every training site, or key features outside the training range
+# RERUN: python src/run_pipeline.py --rebuild --from predict     (~1 min)
+LOW_CONFIDENCE_DEFAULT_M = 2000  # fallback only: used when data/processed/model/validation.json (src/validate.py) is missing
+FEATURE_RANGE_Q = (0.01, 0.99)  # training range used for the out-of-range check
+# Key features for the out-of-range check (assumed: demand drivers and supply, not every count)
+RANGE_FEATURES = ["residents_1km", "income_1km", "ev_share_5km", "points_1km", "dist_station_m", "dist_major_road_m"]
+
+# ---------------------------------------------------------------------------
+# Sizing (v2 §5)
+# ---------------------------------------------------------------------------
+# RERUN: python src/run_pipeline.py --rebuild --from optimize    (< 1 min)
+REFERENCE_POINTS = 2  # NO EFFECT: fixed to 2 in app/js/optimizer.js and src/optimize.py (a prediction is occupancy at 2 points, decided)
+# TARGET_LEVELS: only 0.5, 0.75, 0.9, 0.95 or 0.99 work (the percentiles src/analyze.py stores in model_meta.json)
+TARGET_LEVELS = {"comfortable": 0.75, "standard": 0.90, "lean": 0.95}  # percentile of today's occupancy (decided)
+DEFAULT_LEVEL = "standard"  # decided 9 Dec 2026
+MAX_POINTS = {"AC": 8, "DC": 12}  # cap (decided)
+
+# ---------------------------------------------------------------------------
+# Build types and costs (v2 §9 cost table, decided 9 Dec 2026). Money net of VAT.
+# Investment = fixed per site + grid contribution per kW x max(0, n x kW per point - free kW) + per point x n
+# ---------------------------------------------------------------------------
+# RERUN: python src/run_pipeline.py --rebuild --from optimize    (< 1 min; the page's defaults and the sensitivity report)
+BUILD_TYPES = {
+    "AC": {"label": "AC 11 kW", "kw_per_point": 11, "site_eur": 1_500, "grid_eur_per_kw": 30.0, "grid_free_kw": 30,
+           "point_eur": 4_800},
+    "DC": {"label": "DC 150 kW", "kw_per_point": 150, "site_eur": 3_000, "grid_eur_per_kw": 167.67, "grid_free_kw": 0,
+           "point_eur": 60_000},
+}
+RUNNING_EUR_PER_POINT_YEAR = {"AC": 250, "DC": 600 + round(16.52 * 150)}  # DC includes the demand charge (decided)
+LIFETIME_YEARS = {"AC": 8, "DC": 8}
+DISCOUNT_RATE = 0.04  # annuity (decided 9 Dec 2026)
+DELIVERED_KW = {"AC": 3.0, "DC": 40.0}  # average power while a car is plugged in
+PRICE_EUR_PER_KWH = {"AC": 0.439, "DC": 0.592}  # ad-hoc price, net of VAT (upper bound of CPO revenue)
+ENERGY_EUR_PER_KWH = {"AC": 0.23, "DC": 0.27}  # AC 23 ct: team setting (decided 9 Dec 2026; sourced commercial value 27 ct)
+QUOTA_EUR_PER_KWH = {"AC": 0.0, "DC": 0.0}  # greenhouse-gas quota not included (decided); 0.09 in sensitivity
+# No subsidy term: Charge@BW (40 %, max €2,500) takes applications only until 31 Dec 2026 (v2 cost table)
+
+# Economic sensitivity (v2 §8): low / high value per uncertain parameter, everything else at default
+# RERUN: python src/run_pipeline.py --only optimize    (report only, the page is unchanged)
+SENSITIVITY = {
+    "delivered_kw_AC": (2.9, 5.4),
+    "delivered_kw_DC": (15.0, 46.0),
+    "energy_AC": (0.20, 0.27),
+    "energy_DC": (0.199, 0.27),
+    "price_AC": (0.439 * 0.8, 0.439),
+    "price_DC": (0.592 * 0.8, 0.592),
+    "point_eur_AC": (3_200, 6_400),
+    "point_eur_DC": (50_000, 105_000),
+    "quota": (0.0, 0.09),
+    "dc_demand_charge": (0, round(16.52 * 150)),
+}
+
+# ---------------------------------------------------------------------------
+# Optimizer (v1 §9, v2 §9)
+# ---------------------------------------------------------------------------
+# RERUN: python src/run_pipeline.py --rebuild --from optimize    (< 1 min)
+SPACING_M = {"AC": 500, "DC": 3000}  # minimum distance between picks of the same class (decided)
+# Minimum distance of a pick to the nearest EXISTING register station of the same class (requested 9 Dec 2026; values
+# decided 9 Dec 2026). Without it most picks sit next to existing stations (AC median 178 m), because residents drive the
+# prediction and the competition features lower it only a little. AC 250 m ~ a 3-minute walk: an AC station that
+# close serves the same streets. DC 1000 m ~ 1-2 minutes' drive. Candidates closer than this are not eligible.
+# 0 switches the rule off. The page lets the user change both values.
+EXISTING_SPACING_M = {"AC": 250, "DC": 1000}
+BUDGET_PLACEHOLDER_EUR = {"AC": 500_000, "DC": 2_000_000}  # shown as input placeholders only
+
+# AC/DC context rule and candidate filter (v1 §6, §9)
+# RERUN: python src/run_pipeline.py --rebuild --from prepare     (~17 min; candidates are built in prepare)
+DC_MOTORWAY_M = 300
+DC_PRIMARY_M = 25
+DC_SUPERMARKET_M = 100
+EXCLUDED_ACCESS = {"private", "no", "permit"}  # candidates: public parking only (v1 §9)
+
+# ---------------------------------------------------------------------------
+# Scenarios (v1 §9)
+# ---------------------------------------------------------------------------
+# RERUN: python src/run_pipeline.py --rebuild --from app_data    (< 1 min)
+# SCENARIO_CAP_Q: only 0.5, 0.75, 0.9, 0.95 or 0.99 work (percentiles stored by src/analyze.py)
+SCENARIO_YEARS = [2030, 2035]
+SUPPLY_TREND_YEARS = [2023, 2024, 2025]
+SCENARIO_CAP_Q = 0.99  # scenario occupancy capped at today's 99th percentile of the class
+
+
+def annuity_factor(rate=DISCOUNT_RATE, years=8):  # helper for notebooks; the pipeline uses src/optimize.py
+    """Share of the investment paid per year (annuity); rate 0 gives straight-line 1 / years."""
+    return 1 / years if rate == 0 else rate / (1 - (1 + rate) ** -years)

@@ -2,14 +2,17 @@
 
 ## Project
 
-EV charging station placement optimization for Baden-Württemberg. Interactive Leaflet web map + Python data pipeline. University project (DS500, Winter 2026/2027) — team: Arun, Marko, Roland.
+EV charging station placement optimization for Baden-Württemberg. Python pipeline (data -> random forest usage model -> profit check -> greedy optimizer) + Leaflet recommender page. University project (DS500, Winter 2026/2027) — team: Arun, Marko, Roland.
 
 ## Key commands
 
 ```bash
 pip install -r requirements.txt
+python src/run_pipeline.py     # All steps in order (extract -> prepare -> analyze -> evaluate -> validate -> predict -> optimize -> app_data)
+python src/run_pipeline.py --rebuild --from optimize   # recompute from a step (asks before deleting its outputs; --yes skips)
 python src/extract.py          # Download raw data (if missing) and generate processed files (skips if output exists)
-python src/serve.py            # Serve the map at http://localhost:8000/app/ (also logs frontend errors to logs/error.log)
+python src/serve.py            # Recommender at http://localhost:8000/app/, data explorer at /explorer/ (logs frontend errors to logs/error.log)
+python -m pytest tests         # Tests (features consistency, metrics, diagnostics, optimizer incl. JavaScript agreement via node)
 ```
 
 ## Code conventions
@@ -47,6 +50,20 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 | `save_occupancy_workbook()` (`src/extract_occupancy.py`) | `auslastung_bw.xlsx` | Daily / weekly / weekday / per-station occupancy report |
 | `save_traffic_counters()` (`src/extract_traffic.py`) | `verkehr_svz_bw.geojson` | Verkehrsmonitoring BW 2024 (`Test_Ergebnisse_2024_Excel.zip`, added by hand) + SVZ station list |
 
+## Model pipeline (`src/run_pipeline.py`)
+
+Every tunable value lives in `src/params.py`; each block there names the rerun command. Model outputs go to `data/processed/model/`, browser files to `data/processed/app/`, reports to `docs/results/`.
+
+| Step | Output | Content |
+|---|---|---|
+| `prepare.py` | `sites`, `site_features`, `candidates`, `candidate_features`, `cells`, `cell_features` (.parquet) | Training sites (stations within 50 m, >= 14 valid days, AC/DC parts), public parking candidates with AC/DC context rule, 500 m cells; features from `features.build_features()` (one function for all three) |
+| `analyze.py` | `cv_predictions.parquet`, `newsite.parquet`, `rf_<variant>.joblib`, `model_meta.json` | Random forest, nested 2 km spatial block cross-validation (5 x 5), new-site test (cut 1 Jul 2026), final models. Main variant `monotone_weighted` (competition may only lower a prediction; sample weights sqrt(valid days)) |
+| `evaluate.py` | `docs/results/metrics.md` | Baselines random, supply gap, k-nearest neighbours; Spearman, area under curve (top 20%), lift |
+| `validate.py` | `docs/results/validation.md`, `model/validation.json` | Error vs distance -> low-confidence distance, feed vs register comparison, competition partial dependence, grouped permutation importance |
+| `predict.py` | `candidate_predictions.parquet`, `cell_predictions.parquet` | Occupancy at 2 points, operator averaged over the training mix, low-confidence flag |
+| `optimize.py` | `docs/results/economic_sensitivity.md`, `model/sensitivity.json` | Python mirror of `app/js/optimizer.js` (keep both identical; `tests/test_optimize.py` checks); sensitivity of picks to cost values |
+| `app_data.py` | `data/processed/app/*.json` | Browser files; `APP_DATA_VERSION` must match `DATA_VERSION` in `app/app.js` (contract in `app/README.md`) |
+
 ## Historic data notes
 
 - Weekly parquet files in `data/processed/historie_parquet/` (weeks 202605–202640, ~44 GB total)
@@ -66,7 +83,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 
 ## Analysis phase (demand estimation → recommendation → spatial optimization)
 
-The pipeline and map exist; the model is the main open piece (see `todos.md`). Plan: `docs/analysis_plan.md`. Decision record: `notes and concepts/demand_estimation_v1.md` (reasoning in `Analysis Q&A.md`). Limits: `notes and concepts/demand_limitations_v1.md`. Optimizer: `optimization_ideas.md`, `optimization_limitations_v1.md`. User inputs: `user_input.md`. Inputs: `docs/model_inputs.md`. Literature: `literature/`.
+Implemented end to end (steps and results: `notes and concepts/implementation_log.md`; open items: `todos.md`). Plan: `docs/analysis_plan.md`. Decision record: `notes and concepts/demand_estimation_v1.md` (reasoning in `Analysis Q&A.md`). Limits: `notes and concepts/demand_limitations_v1.md`. Optimizer: `optimization_ideas.md`, `optimization_limitations_v1.md`. User inputs: `user_input.md`. Inputs: `docs/model_inputs.md`. Literature: `literature/`.
 
 ### Working rules
 
@@ -76,7 +93,7 @@ The pipeline and map exist; the model is the main open piece (see `todos.md`). P
 - State assumptions and parameters explicitly and keep tunable ones in one place, not buried in code. Record non-obvious decisions (what, why, limits) in `notes and concepts/demand_estimation_v1.md`; only mark something decided once the user agreed.
 - Say when unsure or when a claim isn't backed by our data or `literature/`. Don't invent citations or numbers.
 - Every model or output needs a validation: baseline comparison, time split and/or spatial hold-out, sensitivity check.
-- Grading rewards automation, error handling, validation and readable documentation. Prefer scripts in `src/` over notebooks, and plug new steps into the existing structure (`prepare.py`, `analyze.py`, `evaluate.py`, `validate.py`, `run_pipeline.py` are currently stubs).
+- Grading rewards automation, error handling, validation and readable documentation. Prefer scripts in `src/` over notebooks, plug new steps into the existing structure (`prepare.py`, `analyze.py`, `evaluate.py`, `validate.py`, `predict.py`, `optimize.py`, `app_data.py`, registered in `run_pipeline.py`), and put new tunables in `src/params.py` with their rerun command.
 - No abbreviations or acronyms in explanations. Write terms out in full (RF = Random forest, AUC = Area under curve). Only explain technical terms if i ask to do so.
 
 Project skills and a review subagent live in `.claude/` (`methodology-review`, `validation-design`, `pipeline-step`, `decide`, `method-reviewer`). Personal overrides go in `CLAUDE.local.md` / `.claude/settings.local.json` (git-ignored).

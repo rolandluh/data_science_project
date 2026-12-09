@@ -2,7 +2,8 @@ numpy
 pandas
 pyarrow
 matplotlib
-scikit-learn
+scikit-learn==1.9.0
 geopandas
 openpyxl
 osmium
+pytest>=9

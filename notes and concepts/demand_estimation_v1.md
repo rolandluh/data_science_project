@@ -317,7 +317,7 @@ Each decision has a short *why* and, where relevant, *limits*.
 | Ramp-up handling | Station age feature; test sites ≥ 60 days old | Sensitivity with / without filter (568 test sites if filtered) |
 | Batch-registered / company / dealer sites | Flag, run with and without | Check whether they are public |
 | 923 feed stations with no register match | Keep in CV, exclude from the new-site test | How many have early first-seen dates |
-| Sample weights by valid days (√days) | Leaning yes | CV comparison |
+| Sample weights by valid days (√days) | ✅ Yes, decided 9 Dec 2026 (v2 §5) | CV comparison |
 | Tie-breaker thresholds for supermarkets | X km to the nearest DC, apartment share | Look at the distributions, set as parameters |
 | Primary-road rule restriction | Unrestricted first | Share of urban sites that become DC |
 | Zensus file resolution | 100 m hoped | Inspect after download |

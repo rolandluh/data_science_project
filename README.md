@@ -3,23 +3,38 @@ Arun, Marko, Roland: Topic: tdb
 
 ## Topic 12: Optimizing the placement of EV charging stations (Baden-Württemberg)
 
-Interactive web map to explore existing charging infrastructure, demand drivers and parking, as the basis for recommending new station locations.
+Recommender for new public charging sites. A random forest predicts the usage (occupancy per charging point) of every
+public parking site in Baden-Württemberg, a profit check sizes each site, and a greedy optimizer picks the most
+profitable sites per euro within an AC and a DC budget. Everything is shown in an interactive web map.
 
 ## Project structure
 
 ```
-app/                  Frontend (static HTML/JS, Leaflet + OpenStreetMap tiles)
-  index.html, app.js, style.css
+app/                  Recommender page (static HTML/JS, Leaflet; no build step), see app/README.md
+  js/optimizer.js     Sizing, profit and greedy optimizer (mirrors src/optimize.py)
+explorer/             Earlier data explorer map (all input layers)
 data/
   raw/                Downloaded source files (git-ignored)
-  processed/          Files the map reads (git-ignored)
-docs/                 Project outline
+  processed/          Processed data (git-ignored)
+    model/            Site table, features, trained models, predictions
+    app/              Browser files the recommender page reads
+docs/                 Data source notes, analysis plan
+  results/            Generated reports: metrics, diagnostics, economic sensitivity (with plots)
+notes and concepts/   Decision records (demand_estimation_v1.md, _v2.md), implementation log
 src/
-  extract.py          Download and prepare all data
-  extract_traffic.py  Prepare traffic volumes
-  run_pipeline.py     Empty placeholder for the full pipeline
-  prepare.py, validate.py, analyze.py, evaluate.py   Empty placeholders
-requirements.txt      Python packages
+  params.py           Every tunable value (costs, model, rules), with the command to rerun after a change
+  run_pipeline.py     Runs all steps below in order
+  extract*.py         Download and prepare all data (occupancy, traffic)
+  prepare.py          Site table, candidates, 500 m cells and their features (features.py)
+  analyze.py          Random forest: spatial block cross-validation, new-site test, final models
+  evaluate.py         Baselines (random, supply gap, k-nearest neighbours) and metrics
+  validate.py         Diagnostics and the low-confidence distance
+  predict.py          Predictions for all candidates and cells
+  optimize.py         Economic sensitivity check of the optimizer
+  app_data.py         Browser files for the page
+  serve.py            Local web server
+tests/                pytest tests (python -m pytest tests)
+requirements.txt      Python packages (scikit-learn pinned: the saved models need the same version)
 ```
 
 ## Data
@@ -48,12 +63,33 @@ Raw files that are not used: the KBA stock tables (FZ3, FZ13, FZ27). The weekly 
 
 Data source details: `docs/data_*.md` (one file per source) and `docs/data_sources_summary.md`.
 
+## Model outputs
+
+| Output | Content | Step |
+|---|---|---|
+| `model/sites.parquet`, `site_features.parquet` | Training sites: stations within 50 m with at least 14 valid days, split into AC and DC parts, mean occupancy per point, 38 features | `prepare.py` |
+| `model/candidates.parquet`, `candidate_features.parquet` | 115,102 public parking candidates, AC or DC by context rule | `prepare.py` |
+| `model/rf_<variant>.joblib`, `model_meta.json` | Final random forests (main variant: monotone competition constraint, sample weights √valid days), tuned parameters, occupancy percentiles | `analyze.py` |
+| `model/cv_predictions.parquet`, `newsite.parquet` | Out-of-fold and new-site test predictions | `analyze.py` |
+| `model/validation.json` | Low-confidence distance and diagnostics | `validate.py` |
+| `model/candidate_predictions.parquet`, `cell_predictions.parquet` | Predicted occupancy at 2 points, low-confidence flag | `predict.py` |
+| `app/*.json` | Browser files (data contract in `app/README.md`) | `app_data.py` |
+
+Results: `docs/results/metrics.md` (model against baselines), `validation.md` (diagnostics),
+`economic_sensitivity.md` (optimizer under low / high cost values).
+
 ## How to run
 
 1. Install the packages: `pip install -r requirements.txt`
-2. Create the processed data: `python src/extract.py` (downloads the raw files if missing; the first run takes a while)
-3. Start the map from the project root: `python -m http.server 8000`
-4. Open http://localhost:8000/app/
+2. Run the whole pipeline: `python src/run_pipeline.py` (downloads raw files if missing; every step skips outputs that
+   already exist). `--list` shows the steps, `--from <step>` starts later, `--rebuild` recomputes, `--tests` runs the
+   tests at the end. After changing `src/params.py`, run the command written next to the value.
+3. Start the server from the project root: `python src/serve.py`
+4. Open http://localhost:8000/app/ (recommender) or http://localhost:8000/explorer/ (data explorer)
+
+Without the history data (about 78 GB) the model steps still run from `data/processed/` and `data/raw/vg250.zip`:
+`python src/run_pipeline.py --skip extract`. For the page alone, `data/processed/app/`, `kreise_bw.geojson` and
+`laender.geojson` are enough.
 
 The history download is separate and large (about 20 GB for all weeks in 2026). Run it only when needed: `download_historic_weeks()` in `src/extract.py`.
 
@@ -67,6 +103,10 @@ The history download is separate and large (about 20 GB for all weeks in 2026). 
 - In weeks 25–26 and 29–31 only about half the station-days reach 18 h of live status; the cause has not been checked.
 - The EV share and income are published per 5 km and 1 km cell. Within a cell they are assigned evenly to all populated 500 m cells; only population varies at 500 m.
 - Income covers full-time employees only. Sparse cells without a published median take the 5 km or district median.
+- The model learns only from places where operators chose to build, and from the third of stations in the live feed.
+  Candidates far from training sites or outside their feature range are flagged as low confidence.
+- Profit rests on assumed costs and prices (decision record v2 §9), not on observed revenue; usage growth over the
+  lifetime is not modelled. The optimizer is greedy, not a proven optimum, and its spacing distances are judgement.
 
 ## Different ideas
 

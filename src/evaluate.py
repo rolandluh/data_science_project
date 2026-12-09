@@ -1,1 +1,360 @@
-"""Validation of the analysis results."""
+"""Compare the model with baselines and write metrics per power class (v1 §8).
+
+Usage: python src/evaluate.py                                  ->  docs/results/{metrics.json, metrics.md, decile_*.png}
+       python src/evaluate.py --dir data/processed/model/quick  ->  docs/results/quick/...
+
+Reads sites.parquet and site_features.parquet from P.MODEL_DIR, and cv_predictions.parquet and newsite.parquet from
+--dir (default P.MODEL_DIR); run python src/analyze.py first. Always overwrites its outputs.
+
+Models: every variant in P.VARIANTS, plus three baselines: random scores, supply gap (no training), and the mean
+occupancy of the nearest training sites of the same class (k nearest neighbours).
+Metrics per class: Spearman rank correlation, area under the curve for the top 20 % of observed occupancy,
+precision and lift at k, mean absolute error and root mean squared error (magnitude models only).
+Cross-validation: metrics per repeat on the pooled out-of-fold predictions, then mean and standard deviation.
+Rule E: if the main variant does not beat the neighbour baseline on Spearman or area under the curve, a warning
+is printed and written into the report.
+"""
+import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
+import argparse
+import json
+import math
+from datetime import datetime, timezone
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+from scipy.stats import spearmanr  # noqa: E402
+from sklearn.metrics import roc_auc_score  # noqa: E402
+from sklearn.neighbors import KDTree  # noqa: E402
+
+import params as P  # noqa: E402
+
+# ---------------------------------------------------------------------------
+# Constants not in params.py
+# ---------------------------------------------------------------------------
+CLASSES = ["AC", "DC"]
+BASELINES = ["random", "supply_gap", "knn"]
+MAGNITUDE_MODELS_EXTRA = {"knn"}  # baselines that predict a magnitude (MAE and RMSE apply)
+DECILES = 10
+# ---------------------------------------------------------------------------
+
+METRICS = ["spearman", "auc_top20", "precision@50", "lift@50", "precision@100", "lift@100", "mae", "rmse"]
+HEADERS = ["Spearman", "AUC top 20 %", "precision@50", "lift@50", "precision@100", "lift@100", "MAE", "RMSE"]
+
+
+# ---------------------------------------------------------------------------
+# Pure metric functions
+# ---------------------------------------------------------------------------
+def top_labels(observed, share=P.TOP_SHARE):
+    """1 for exactly ceil(share * n) sites with the highest observed value (ties broken by order), else 0."""
+    observed = np.asarray(observed, dtype=float)
+    n_top = math.ceil(share * len(observed) - 1e-9)
+    ranks = pd.Series(observed).rank(method="first", ascending=False).to_numpy()
+    return (ranks <= n_top).astype(int)
+
+
+def precision_lift_at_k(score, observed, k, share=P.TOP_SHARE):
+    """(precision, lift) of the k highest-scored sites; (None, None) if k > n / 2."""
+    score, observed = np.asarray(score, dtype=float), np.asarray(observed, dtype=float)
+    if k > len(score) / 2:
+        return None, None
+    order = pd.Series(score).rank(method="first", ascending=False).to_numpy().argsort()[:k]  # indices of the k best
+    labels = top_labels(observed, share)
+    mean_all = observed.mean()
+    lift = observed[order].mean() / mean_all if mean_all > 0 else None
+    return float(labels[order].mean()), None if lift is None else float(lift)
+
+
+def class_metrics(score, observed, magnitude):
+    """All metrics of one model on one class. `magnitude` = score is an occupancy prediction (MAE, RMSE apply)."""
+    score, observed = np.asarray(score, dtype=float), np.asarray(observed, dtype=float)
+    out = dict.fromkeys(METRICS)
+    if len(score) < 2:
+        return out
+    labels = top_labels(observed)
+    rho = spearmanr(score, observed).statistic
+    out["spearman"] = None if np.isnan(rho) else float(rho)
+    out["auc_top20"] = float(roc_auc_score(labels, score)) if 0 < labels.sum() < len(labels) else None
+    for k in P.TOP_K:
+        out[f"precision@{k}"], out[f"lift@{k}"] = precision_lift_at_k(score, observed, k)
+    if magnitude:
+        out["mae"] = float(np.abs(score - observed).mean())
+        out["rmse"] = float(np.sqrt(((score - observed) ** 2).mean()))
+    return out
+
+
+def knn_scores(train_xy, train_y, test_xy, k=P.KNN_K):
+    """Mean observed value of the k nearest training points (Euclidean) for each test point."""
+    train_xy, test_xy = np.asarray(train_xy, dtype=float), np.asarray(test_xy, dtype=float)
+    train_y = np.asarray(train_y, dtype=float)
+    if len(train_xy) == 0:
+        raise ValueError("kNN baseline needs at least one training site")
+    kk = min(k, len(train_xy))
+    _, idx = KDTree(train_xy).query(test_xy, k=kk)
+    return train_y[idx.reshape(len(test_xy), kk)].mean(axis=1)
+
+
+def knn_by_class(train, test, k=P.KNN_K, ycol="y"):
+    """kNN scores for each test row from training rows of the SAME class. Frames need cls, x, ycol (northing); train needs target."""
+    out = np.full(len(test), np.nan)
+    for cls in CLASSES:
+        tr, te = train[train["cls"] == cls], (test["cls"] == cls).to_numpy()
+        if te.any():
+            out[te] = knn_scores(tr[["x", ycol]], tr["target"], test.loc[te, ["x", ycol]], k)
+    return out
+
+
+def summarize(per_repeat):
+    """list of metric dicts (one per repeat) -> {metric: {"mean", "sd"}}; None where undefined."""
+    out = {}
+    for m in METRICS:
+        vals = np.array([d[m] for d in per_repeat if d[m] is not None], dtype=float)
+        if len(vals) == 0:
+            out[m] = {"mean": None, "sd": None}
+        else:
+            out[m] = {"mean": float(vals.mean()), "sd": float(vals.std(ddof=1)) if len(vals) > 1 else None}
+    return out
+
+
+def rule_e(table, label):
+    """Flags for classes where the main variant does not beat knn on Spearman or AUC. table: {cls: {model: {metric: value}}}."""
+    flags = []
+    for cls, models in table.items():
+        main, knn = models.get(P.MAIN_VARIANT), models.get("knn")
+        if main is None or knn is None:
+            continue
+        for metric, name in [("spearman", "Spearman"), ("auc_top20", "AUC top 20 %")]:
+            a, b = main[metric], knn[metric]
+            if a is None or b is None or not a > b:
+                flags.append(f"{label}, {cls}: main variant '{P.MAIN_VARIANT}' {name} "
+                             f"({_fmt(a)}) is not higher than the nearest-neighbour baseline ({_fmt(b)}).")
+    return flags
+
+
+def _fmt(v):
+    return "n/a" if v is None else f"{v:.3f}"
+
+
+# ---------------------------------------------------------------------------
+# Loading
+# ---------------------------------------------------------------------------
+def load_inputs(model_dir):
+    """sites (with baseline_supply_gap), cv predictions, new-site table. Fails with an actionable message."""
+    need = [P.MODEL_DIR / "sites.parquet", P.MODEL_DIR / "site_features.parquet",
+            model_dir / "cv_predictions.parquet", model_dir / "newsite.parquet"]
+    missing = [str(p) for p in need if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"Missing: {', '.join(missing)}. Run python src/prepare.py and python src/analyze.py first.")
+    sites = pd.read_parquet(need[0], columns=["site_id", "cls", "x", "y", "occupancy"])
+    gap = pd.read_parquet(need[1], columns=["site_id", "baseline_supply_gap"])
+    sites = sites.merge(gap, on="site_id", how="left")
+    cv, new = pd.read_parquet(need[2]), pd.read_parquet(need[3])
+    unknown = set(cv["site_id"]) - set(sites["site_id"])
+    if unknown:
+        raise ValueError(f"{len(unknown)} site ids in cv_predictions.parquet are not in sites.parquet; rerun analyze.py")
+    variants = [v for v in P.VARIANTS if v in set(cv["variant"])]
+    if P.MAIN_VARIANT not in variants:
+        raise ValueError(f"Main variant '{P.MAIN_VARIANT}' missing in cv_predictions.parquet; rerun analyze.py")
+    return sites, cv, new, variants
+
+
+# ---------------------------------------------------------------------------
+# The two tests
+# ---------------------------------------------------------------------------
+def cv_repeat_frame(sites, cv, repeat, variants):
+    """One row per site for one repeat: cls, x, y, observed, fold, supply gap, one column per variant."""
+    part = cv[cv["repeat"] == repeat]
+    base = part[part["variant"] == variants[0]][["site_id", "fold"]]
+    frame = base.merge(sites, on="site_id", how="left")
+    for v in variants:
+        p = part[part["variant"] == v].set_index("site_id")["pred"]
+        frame[v] = frame["site_id"].map(p)
+    frame["observed"] = frame["occupancy"]
+    return frame.reset_index(drop=True)
+
+
+def cv_knn(frame):
+    """Out-of-fold kNN score: training sites = same repeat, other folds, same class."""
+    out = np.full(len(frame), np.nan)
+    for fold in frame["fold"].unique():
+        te = (frame["fold"] == fold).to_numpy()
+        tr = frame[~te].assign(target=lambda d: d["observed"])
+        out[te] = knn_by_class(tr, frame[te])
+    return out
+
+
+def evaluate_cv(sites, cv, variants):
+    """Returns (summary {cls: {model: {metric: {mean, sd}}}}, repeat-0 frame, counts)."""
+    repeats = sorted(cv["repeat"].unique())
+    per = {c: {m: [] for m in variants + BASELINES} for c in CLASSES}
+    first, counts = None, {}
+    for r in repeats:
+        f = cv_repeat_frame(sites, cv, r, variants)
+        f["random"] = np.random.default_rng(P.SEED + int(r)).random(len(f))
+        f["supply_gap"] = f["baseline_supply_gap"]
+        f["knn"] = cv_knn(f)
+        if first is None:
+            first = f
+        for c in CLASSES:
+            g = f[f["cls"] == c]
+            counts[c] = int(len(g))
+            for m in variants + BASELINES:
+                magnitude = m in variants or m in MAGNITUDE_MODELS_EXTRA
+                per[c][m].append(class_metrics(g[m].to_numpy(), g["observed"].to_numpy(), magnitude))
+    summary = {c: {m: summarize(per[c][m]) for m in per[c]} for c in CLASSES}
+    return summary, first, counts, len(repeats)
+
+
+def evaluate_newsite(sites, new, variants):
+    """Returns (table {cls: {model: {metric: value}}}, test frame, counts)."""
+    meta = sites.drop_duplicates("site_id").set_index("site_id")[["cls", "x", "y", "baseline_supply_gap"]]
+    new = new.join(meta.rename(columns={"y": "y_coord"}), on="site_id")  # "y" is already the observed occupancy
+    new["target"] = new["y"]
+    train = new[new["part"] == "train"]
+    test = new[new["part"] == "test"].reset_index(drop=True)
+    if test.empty or train.empty:
+        raise ValueError("newsite.parquet has no train or no test rows; rerun analyze.py")
+    test["random"] = np.random.default_rng(P.SEED).random(len(test))
+    test["supply_gap"] = test["baseline_supply_gap"]
+    test["knn"] = knn_by_class(train, test, ycol="y_coord")
+    for v in variants:
+        test[v] = test[f"pred_{v}"]
+    table, counts = {}, {}
+    for c in CLASSES:
+        g = test[test["cls"] == c]
+        counts[c] = {"train": int((train["cls"] == c).sum()), "test": int(len(g))}
+        table[c] = {m: class_metrics(g[m].to_numpy(), g["y"].to_numpy(), m in variants or m in MAGNITUDE_MODELS_EXTRA)
+                    for m in variants + BASELINES}
+    return table, test, counts
+
+
+# ---------------------------------------------------------------------------
+# Outputs
+# ---------------------------------------------------------------------------
+def decile_plot(pred, observed, title, path):
+    """Mean predicted vs mean observed per prediction decile, in hours per point per day."""
+    pred, observed = np.asarray(pred, dtype=float), np.asarray(observed, dtype=float)
+    if len(pred) < DECILES:
+        print(f"Skipped {path.name}: fewer than {DECILES} sites")
+        return
+    bins = pd.qcut(pd.Series(pred).rank(method="first"), DECILES, labels=False)
+    mp = pd.Series(pred).groupby(bins).mean().to_numpy() * 24
+    mo = pd.Series(observed).groupby(bins).mean().to_numpy() * 24
+    hi = max(mp.max(), mo.max()) * 1.05
+    fig, ax = plt.subplots(figsize=(5, 5))
+    ax.plot([0, hi], [0, hi], color="grey", linestyle="--", label="perfect (45 degree line)")
+    ax.plot(mp, mo, marker="o", color="tab:blue", label="prediction deciles")
+    ax.set_xlabel("Mean predicted occupancy (hours per point per day)")
+    ax.set_ylabel("Mean observed occupancy (hours per point per day)")
+    ax.set_title(title)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def _cell(v, sd=None, with_sd=False):
+    if v is None:
+        return "n/a"
+    if with_sd:
+        return f"{v:.3f} ± {sd:.3f}" if sd is not None else f"{v:.3f} ± 0.000"
+    return f"{v:.3f}"
+
+
+def _table_md(models, order, cv):
+    lines = ["| Model | " + " | ".join(HEADERS) + " |", "|---|" + "---|" * len(HEADERS)]
+    for m in order:
+        cells = []
+        for metric in METRICS:
+            d = models[m][metric]
+            cells.append(_cell(d["mean"], d["sd"], True) if cv else _cell(d))
+        lines.append(f"| {m} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def variant_paragraph(cv_summary, ns_table, variants):
+    """Sentences comparing main vs unconstrained vs weighted on Spearman and AUC, generated from the numbers."""
+    others = [v for v in variants if v != P.MAIN_VARIANT]
+    parts = []
+    for label, get in [("Cross-validation", lambda c, v, m: cv_summary[c][v][m]["mean"]),
+                       ("New-site test", lambda c, v, m: ns_table[c][v][m])]:
+        for c in CLASSES:
+            for o in others:
+                bits = []
+                for m, name in [("spearman", "Spearman correlation"), ("auc_top20", "area under the curve")]:
+                    a, b = get(c, P.MAIN_VARIANT, m), get(c, o, m)
+                    if a is None or b is None:
+                        bits.append(f"{name} not available")
+                    else:
+                        side = "higher" if a > b else "lower" if a < b else "equal"
+                        bits.append(f"{name} {side} by {abs(a - b):.3f}")
+                parts.append(f"{label}, {c}: main variant '{P.MAIN_VARIANT}' versus '{o}': " + ", ".join(bits) + ".")
+    return " ".join(parts)
+
+
+def write_report(out_dir, model_dir, cv_summary, ns_table, counts, flags, variants, n_repeats):
+    order = variants + BASELINES
+    md = ["# Model evaluation", "",
+          f"Compares the random forest variants with three baselines (random scores, supply gap, mean of the "
+          f"{P.KNN_K} nearest training sites of the same class), separately for alternating current (AC) and "
+          f"direct current (DC) sites. Model directory: `{model_dir}`. Top share = {P.TOP_SHARE:.0%} of observed "
+          "occupancy; precision and lift at k use the k highest-scored sites; MAE and RMSE only for models that "
+          "predict magnitudes.", ""]
+    md += ["## Spatial block cross-validation", "",
+           f"Mean ± standard deviation over {n_repeats} repeat(s); each repeat pools all out-of-fold predictions.", ""]
+    for c in CLASSES:
+        md += [f"### {c} (n = {counts['cv'][c]})", "", _table_md(cv_summary[c], order, True), ""]
+    md += ["## New-site + later-months test", ""]
+    for c in CLASSES:
+        n = counts["newsite"][c]
+        md += [f"### {c} (training sites = {n['train']}, test sites = {n['test']})", "",
+               _table_md(ns_table[c], order, False), ""]
+    md += ["## Flags", ""]
+    md += [f"- {f}" for f in flags] if flags else ["No flags: the main variant beats the nearest-neighbour baseline "
+                                                     "on Spearman correlation and area under the curve in every test and class."]
+    md += ["", "## Variant comparison", "", variant_paragraph(cv_summary, ns_table, [v for v in variants]), ""]
+    (out_dir / "metrics.md").write_text("\n".join(md), encoding="utf-8")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--dir", type=Path, default=P.MODEL_DIR, help="model directory with cv_predictions and newsite")
+    model_dir = ap.parse_args().dir
+    is_quick = model_dir.resolve() != P.MODEL_DIR.resolve()
+    out_dir = P.RESULTS_DIR / "quick" if is_quick else P.RESULTS_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    sites, cv, new, variants = load_inputs(model_dir)
+    cv_summary, frame0, cv_counts, n_repeats = evaluate_cv(sites, cv, variants)
+    ns_table, test, ns_counts = evaluate_newsite(sites, new, variants)
+
+    cv_main = {c: {m: {k: v["mean"] for k, v in d.items()} for m, d in cv_summary[c].items()} for c in CLASSES}
+    flags = rule_e(cv_main, "Cross-validation") + rule_e(ns_table, "New-site test")
+    for f in flags:
+        print("WARNING: " + f)
+
+    result = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"), "model_dir": str(model_dir),
+              "cv": cv_summary, "newsite": ns_table,
+              "n": {"cv": cv_counts, "cv_repeats": n_repeats, "newsite": ns_counts}, "flags": flags}
+    (out_dir / "metrics.json").write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
+    write_report(out_dir, model_dir, cv_summary, ns_table, {"cv": cv_counts, "newsite": ns_counts}, flags,
+                 variants, n_repeats)
+
+    for c in CLASSES:
+        g = frame0[frame0["cls"] == c]
+        decile_plot(g[P.MAIN_VARIANT], g["observed"], f"Cross-validation, {c} (repeat 0)", out_dir / f"decile_cv_{c}.png")
+        g = test[test["cls"] == c]
+        decile_plot(g[P.MAIN_VARIANT], g["y"], f"New-site test, {c}", out_dir / f"decile_newsite_{c}.png")
+
+    print(f"Evaluation written to {out_dir} (variants: {', '.join(variants)}; {n_repeats} repeat(s))")
+    for c in CLASSES:
+        for label, tab in [("cv", cv_main[c]), ("newsite", ns_table[c])]:
+            print(f"  {c} {label:7s} " + "  ".join(
+                f"{m}: rho={_fmt(tab[m]['spearman'])} auc={_fmt(tab[m]['auc_top20'])}" for m in [P.MAIN_VARIANT, "knn", "supply_gap"]))
+
+
+if __name__ == "__main__":
+    main()

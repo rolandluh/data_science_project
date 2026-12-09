@@ -17,11 +17,13 @@ As in v1, except:
 | Area | v1 | v2 | Status |
 |---|---|---|---|
 | Objective | Usage maximization (point-hours) | Profit maximization: revenue from predicted usage minus annualized costs | ✅ |
-| Sizing | Saturation rule (share of full days vs today's stations) | Target-utilization rule: fewest points (in pairs) that carry the predicted demand at today's 90th-percentile occupancy of the class (AC 30.8%, DC 20.7%); last pair and site kept only if profitable | ✅ rule / ❓ default |
-| Competition features | Unconstrained | May only lower a prediction (monotone constraint) | ❓ |
+| Sizing | Saturation rule (share of full days vs today's stations) | Target-utilization rule: fewest points (in pairs) that carry the predicted demand at today's 90th-percentile occupancy of the class (AC 30.8%, DC 20.7%); last pair and site kept only if profitable | ✅ |
+| Competition features | Unconstrained | May only lower a prediction (monotone constraint) | ✅ |
 | Hand-off to optimizer | Point-hours per day; saturation for sizing and as a map layer | Point-hours per day turned into profit per site; saturation as a map layer only | ✅ |
 | Ranking within each budget | Predicted point-hours | Annual profit ÷ investment; unprofitable sites never picked | ✅ |
 | Energy and returns | Not shown | Shown per site as labelled estimates | ✅ |
+| Sample weights | Leaning yes (√valid days) | √valid days in the main model | ✅ |
+| Existing stations in the optimizer | Only through the competition features | Also a minimum distance to existing stations of the same class (AC 250 m, DC 1,000 m) | ✅ |
 
 ---
 
@@ -56,7 +58,7 @@ Stays as in v1, except:
 
 Stays as in v1, except:
 
-❓ **Competition features may only lower a prediction** (monotone constraint, `monotonic_cst` in `RandomForestRegressor`). New in v2.
+✅ **Competition features may only lower a prediction** (monotone constraint, `monotonic_cst` in `RandomForestRegressor`). New in v2; decided 9 Dec 2026. The comparison with the unconstrained model is still run and reported (§8).
 - *Why:* the profit plan should favour spots with high demand and few chargers. In today's data, nearby supply goes with *higher* occupancy, because operators built where demand was. Station-level Spearman between occupancy and register charge points within 1 km (own site excluded) is +0.17 for both AC and DC. AC median occupancy: 7.8% with no other points within 1 km vs 13.6% in the top fifth (median 128 points); DC: 7.3% vs 11.3%. An unconstrained RF would likely learn "more chargers nearby, more usage" and push picks toward existing clusters, the opposite of the goal.
 - *What decides it:* the competition check in §8.
 - *Limits:* the busy-area signal must then come from the other features, so rank metrics may drop; report the difference. Supply stays endogenous, so the constrained effect is still not causal.
@@ -71,7 +73,7 @@ Stays as in v1 (RandomForest regressor, pooled AC/DC model, raw target, point co
 1. The prediction for a candidate is read as occupancy at the reference size of 2 points (as in v1).
 2. Site demand D = occupancy × 2 × 24 point-hours per day (as in v1).
 3. Points n = 2 × ceil(D ÷ (2 × 24 × u_target)): the fewest points, in steps of 2 as in v1, that carry D at the target utilization.
-4. **Target utilization u_target** = the 90th percentile of today's mean occupancy per point of the same class: AC 30.8% (7.4 h per point per day), DC 20.7% (5.0 h). It is a user setting: Comfortable / Standard / Lean = 75th / 90th / 95th percentile, i.e. AC 19.7 / 30.8 / 39.5%, DC 14.9 / 20.7 / 25.3%. Standard is the default. (Station level, stations with ≥ 14 valid days; recompute on the site table.)
+4. **Target utilization u_target** = the 90th percentile of today's mean occupancy per point of the same class: AC 30.8% (7.4 h per point per day), DC 20.7% (5.0 h). It is a user setting: Comfortable / Standard / Lean = 75th / 90th / 95th percentile, i.e. AC 19.7 / 30.8 / 39.5%, DC 14.9 / 20.7 / 25.3%. Standard is the default (decided 9 Dec 2026). (Station level, stations with ≥ 14 valid days; recompute on the site table.)
 5. Cap at a maximum (as in v1, e.g. 8 AC / 12 DC). The user can override the result.
 6. Profit check (needs the cost table, §9): drop the last pair if the hours it adds don't pay for its cost; recommend the site only if its annual profit is > 0.
 - *Example:* an AC site with 10 h per day: 2 × ceil(10 ÷ 14.8) = 2 points, each busy 5 h per day (20.8%). v1's rule gave 4 points. At 20 h per day: 4 points.
@@ -87,6 +89,10 @@ Stays as in v1 (RandomForest regressor, pooled AC/DC model, raw target, point co
 - *Dropped from v1:* the full-day definition, the lookup table, the full-day targets (AC ≈ 31%, DC ≈ 5% of days) and the 90% vs 100% sensitivity check. The queueing (Erlang) model stays postponed (§12).
 - *Effort:* about half a day, no new dependency.
 
+✅ **Sample weights √(valid days) in the main model** (decided 9 Dec 2026; v1 §10 "leaning yes"). Main variant `monotone_weighted`; the comparison variants differ from it in one setting each (`unconstrained_weighted`: no monotone constraint; `monotone`: no weights), so each comparison isolates one choice (§8).
+- *Why:* a site's mean occupancy is measured more reliably the more valid days it has (14 days vs 250 days). The square root lets long-observed sites count more without letting them dominate.
+- *Limits:* the weights change Spearman and area under curve by about 0.01 or less (largest: new-site test, DC Spearman +0.011), so the choice matters little for the ranking. Metrics stay unweighted (each site counts once); the inner tuning fits with weights and scores without.
+
 ✅ **Correction: scikit-learn version.** v1 says local is 1.5.1; the installed version is 1.9.0, and `requirements.txt` doesn't pin it. Pin `scikit-learn==1.9.0`: the §4 monotone constraint together with NaN features was tested on it.
 
 ---
@@ -101,6 +107,10 @@ Stays as in v1.
 
 Stays as in v1, except:
 
+✅ **Low-confidence distance: error and ranking must both hold** (decided 9 Dec 2026; refines v1 §7). A distance bin counts as reliable while its mean absolute error is at most 1.25 × and its Spearman rank correlation at least 0.75 × the values below 1 km; the default distance is the largest such well-populated bin (`src/validate.py`, `params.RELIABLE_*`).
+- *Why:* the error alone barely grows with distance (it gave 10 km), while the ranking, which the optimizer relies on, degrades from 0.55 below 250 m to 0.31 at 5–10 km. With the rank condition the default is 3 km.
+- *Limits:* both factors are judgement.
+
 ✅ **Peak-related censoring is no longer handled through sizing** (v1: "Peak-related censoring is handled through sizing (§5)"). v2 sizing uses mean occupancy only, so busy sites come out slightly undersized (§5 limits). Censoring of the mean target stays documented; no Tobit model.
 
 ---
@@ -109,9 +119,9 @@ Stays as in v1, except:
 
 Stays as in v1, plus two checks:
 
-❓ **Competition check (§4):** partial dependence of the competition features on the first model; constrained vs unconstrained model in the same block CV (metrics per AC and DC); distance of the optimizer's picks to the nearest existing station. Default, veto welcome.
+✅ **Competition check (§4):** partial dependence of the competition features on the first model; constrained vs unconstrained model in the same block CV (metrics per AC and DC); distance of the optimizer's picks to the nearest existing station. Decided 9 Dec 2026.
 
-❓ **Economic sensitivity:** rerun the optimizer with low and high values of the most uncertain cost-table entries (delivered AC power, greenhouse-gas quota, energy cost, price per kWh, cost per point, DC demand charge) and with the three target settings (§5). Report the top-k overlap of the picks, how many sites flip to unprofitable, and the mean site size. Default, veto welcome.
+✅ **Economic sensitivity:** rerun the optimizer with low and high values of the most uncertain cost-table entries (delivered AC power, greenhouse-gas quota, energy cost, price per kWh, cost per point, DC demand charge) and with the three target settings (§5). Report the top-k overlap of the picks, how many sites flip to unprofitable, and the mean site size. Decided 9 Dec 2026.
 
 ---
 
@@ -135,6 +145,10 @@ Stays as in v1 (precomputed predictions in point-hours per day, 500 m cells as a
 - *Why:* profit per euro is the standard greedy rule for a budget (knapsack) problem, and it removes v1's limit that one expensive large site could use budget that two cheaper sites would use better.
 - *Limits:* greedy is still an approximation, and the spacing rule is still a hard cutoff (decay rule stays high priority, §12).
 
+✅ **Minimum distance to existing stations of the same class** (rule and values decided 9 Dec 2026). Candidates closer than AC 250 m / DC 1,000 m to an existing register station of their class (AC < 50 kW, DC ≥ 50 kW) are not eligible; they are removed before the optimizer runs. The user can change both values (0 = off). `params.EXISTING_SPACING_M`.
+- *Why:* without it most picks sit next to existing stations (AC median 178 m, 98% within 500 m), because residents drive the prediction and the monotone competition features lower it only a little. A new site there would mostly share the existing station's customers. AC 250 m ≈ a 3-minute walk; DC 1,000 m ≈ 1–2 minutes' drive.
+- *Limits:* a hard cutoff, the values are judgement, and the register misses stations just outside Baden-Württemberg. Expanding an existing site is out of scope (a candidate on a parking lot that already has a station of its class is excluded). The economic sensitivity check (§8) reports the rule switched off and set to the spacing between picks (500 / 3,000 m).
+
 ✅ **Saturation is a map layer only** ("overused stations"); it is no longer used for sizing (v1: used for sizing and as a map layer). Still not an optimizer input.
 
 ✅ **Energy and returns are shown per site** (reverses the 23 Nov 2026 decision "not shown in v1"): energy per day, investment, annual revenue, annual profit and payback in years, each labelled as an estimate from the cost table.
@@ -152,7 +166,7 @@ Researched 8 Dec 2026, rechecked the same day with 2026 price sheets and prices.
 | Build type | Power per point | Grid connection level | Grid contribution (BKZ) | Fixed per-site cost (€) | Per-point cost, hardware and installation (€) | Source | Status |
 |---|---|---|---|---|---|---|---|
 | **AC 11 kW** (AC default) | 11 kW | low-voltage network | €30 per kW above 30 kW [2]; 2 points: €0, 8 points: €1,740 | 1,500 (1,000–2,000) | 4,800 (3,200–6,400) | Site: Netze BW connection works €600 plus €20 per metre on the property [1]; Agora [4]: €1,000 for a 2-point 11 kW site; Deloitte [5]: about €2,000. Point: jump.ac [3], Oct 2026 shop prices and an installer budget guide: €3,200–6,400 per AC point (2 × 22 kW column €5,300–7,450, installation €1,100–3,200 per point); Agora [4]: €4,000 | site derived; point sourced (midpoint) |
-| **DC 150 kW** (DC default) | 150 kW | at a grid transformer (transformer to low voltage) | €167.67 per kW from the first kW [2]; 2 points: €50,301 | 3,000 | 60,000 (50,000–105,000) | Site: connection works as for AC with about 100 m of cable [1]; civil works are in the installation per point. Point: Agora [4] €60,000 per 150 kW point; 2026 check [3]: hardware €30,000–40,000 per 150 kW charger plus installation €21,000–64,000 per DC point | site derived ❓ (assumes a grid transformer nearby); point sourced |
+| **DC 150 kW** (DC default) | 150 kW | at a grid transformer (transformer to low voltage) | €167.67 per kW from the first kW [2]; 2 points: €50,301 | 3,000 | 60,000 (50,000–105,000) | Site: connection works as for AC with about 100 m of cable [1]; civil works are in the installation per point. Point: Agora [4] €60,000 per 150 kW point; 2026 check [3]: hardware €30,000–40,000 per 150 kW charger plus installation €21,000–64,000 per DC point | site derived (assumes a grid transformer nearby; the case without one is ignored, decided 9 Dec 2026); point sourced |
 | DC 50 kW (later option) | 50 kW | low-voltage network ❓ | €30 per kW above 30 kW [2]; 2 points: €2,100 | 3,000 | 30,000 | Agora [4] €30,000 per 50 kW point; hardware alone €14,600–30,000 [3] | ❓ whether Netze BW supplies 100 kW from the low-voltage network |
 | DC 350 kW (later option) | 350 kW | medium voltage with own transformer | €172.74 per kW [2]; 2 points: €120,918 | not sourced (own transformer) | 150,000 | Agora [4] €150,000 per 350 kW point | ❓ transformer cost missing |
 
@@ -160,25 +174,25 @@ Researched 8 Dec 2026, rechecked the same day with 2026 price sheets and prices.
 
 | Parameter | AC | DC | Unit | Source | Status |
 |---|---|---|---|---|---|
-| Annual running costs | 250 | 600 | € per point per year | NPM (2020), cited in Agora [4] (≤ 22 kW / 50–350 kW). Hecht et al. [6] use €76–136, which they call optimistic. Software alone about €120 per point per year [3] | sourced |
+| Annual running costs | 250 | 3,078 | € per point per year | NPM (2020), cited in Agora [4] (≤ 22 kW / 50–350 kW): AC 250, DC 600. DC adds the demand charge (decided 9 Dec 2026): Netze BW 2026, registering load metering, fewer than 2,500 full-load hours, at the transformer level: €16.52 per kW per year [16] × 150 kW = €2,478. Hecht et al. [6] use €76–136, which they call optimistic. Software alone about €120 per point per year [3] | AC sourced; DC derived |
 | Lifetime | 8 (8–10) | 8 (8–10) | years | Hecht et al. [6], Table 1; meters must be recalibrated every 8 years [3] | sourced; 10 assumed |
-| Discount rate (real) | 4% (4–8%) | 4% (4–8%) | per year | Hecht et al. [6], Table 1 ("quite optimistic") | sourced; 8% assumed |
+| Discount rate (real) | 4% (4–8%) | 4% (4–8%) | per year | Hecht et al. [6], Table 1 ("quite optimistic"); annuity with this rate (decided 9 Dec 2026) | sourced; 8% assumed |
 | Delivered power while a car is plugged in | 3 (2.9–5.4) | 40 (15–46) | kW | Hecht et al. [6], German data 2019–21: median AC event at 11 kW transfers 11.75 kWh in 4 h (2.9 kW); at 22 kW fewer than half of events reach 10.7 kWh in 2 h (≤ 5.4 kW); above 200 kW median 46 kWh after 1 h; realized energy 30–60% of rated power (50 kW × 30% = 15 kW) | AC sourced; DC assumed within the sourced range |
 | Price per kWh (ad hoc) | 43.9 (gross 52.3) | 59.2 (gross 70.5; HPC 62.9, gross 74.8) | ct/kWh | ACE / Hocsy, ad-hoc kWh tariffs, July 2026 [7]; mobiflip, Nov 2026, typical without contract: AC 54, DC 74 ct gross [8]; Lichtblick 2026 average incl. contracts: AC 52, DC 61 ct gross [9]. Net = gross ÷ 1.19 | sourced (via search results); upper bound for the CPO's revenue, see notes |
-| Energy cost per kWh (procurement, grid fees, levies, electricity tax) | 27.0 (20–30) | 27.0 (19.9–27.0) | ct/kWh | Bundesnetzagentur monitoring report 2026 [10]: commercial customers 26.99 ct/kWh on 1 Apr 2026 (50 MWh per year, low voltage); a 2-point site sells about 15–100 MWh per year, closer to this class than to industry. DC low end: BDEW [11] 17.9 ct/kWh for industry (160,000–20 million kWh per year, medium voltage, *reduced* electricity tax) plus 2.0 ct because a CPO pays the standard tax [12] | sourced; DC ❓ (default changed from 19.9, see notes) |
+| Energy cost per kWh (procurement, grid fees, levies, electricity tax) | 23.0 (20–30) | 27.0 (19.9–27.0) | ct/kWh | Bundesnetzagentur monitoring report 2026 [10]: commercial customers 26.99 ct/kWh on 1 Apr 2026 (50 MWh per year, low voltage); a 2-point site sells about 15–100 MWh per year, closer to this class than to industry. DC low end: BDEW [11] 17.9 ct/kWh for industry (160,000–20 million kWh per year, medium voltage, *reduced* electricity tax) plus 2.0 ct because a CPO pays the standard tax [12]. AC 23 ct set by the team (decided 9 Dec 2026; first 20 ct), below the sourced 26.99 ct | decided (9 Dec 2026); AC is a team setting below the sourced value |
 | Subsidies | 0 | 0 | € | Charge@BW [13]: 40%, at most €2,500 per public point; applications only until 31 Dec 2026, so none for sites built from 2027 | sourced (none from 2027) |
-| Greenhouse-gas quota (THG-Quote) revenue | 0 (0–9.0) | 0 (0–9.0) | ct/kWh sold | emobility.energy [14]: fixed offer of 9.0 ct/kWh for 2027 for public points; from 2026 only electricity measured in line with calibration law counts [15]. Hecht et al. [6] leave it out | sourced (vendor offer); ❓ include 9.0 by default? |
+| Greenhouse-gas quota (THG-Quote) revenue | 0 (0–9.0) | 0 (0–9.0) | ct/kWh sold | emobility.energy [14]: fixed offer of 9.0 ct/kWh for 2027 for public points; from 2026 only electricity measured in line with calibration law counts [15]. Hecht et al. [6] leave it out | not included (decided 9 Dec 2026); 9.0 only in the sensitivity check |
 
 **Notes**
 - **Grid contribution:** Netze BW 2026 [2] charges per kW of connected power: €30 in the low-voltage network above 30 kW, €167.67 at the transformer to low voltage, €172.74 in medium voltage. DC 150 kW assumes a grid transformer near the site; where there is none, the site needs its own medium-voltage connection and transformer (cost not sourced; Agora's €100,000 per-site value for a 10-point hub [4] includes one). Two points sharing one power unit would lower the contribution per point; not used.
-- **Demand charge not included:** with registering load metering and fewer than 2,500 full-load hours, Netze BW charges €16.52 per kW per year at the transformer level [16], about €2,500 per 150 kW DC point per year. The commercial-customer price covers grid fees only for its own load profile, so this is a candidate for the economic sensitivity check (§8).
+- **Demand charge in running costs** (decided 9 Dec 2026): with registering load metering and fewer than 2,500 full-load hours, Netze BW charges €16.52 per kW per year at the transformer level [16], €2,478 per 150 kW DC point per year, added to the DC running costs. AC points (11 kW, no load metering) have no demand charge.
 - **Price is an upper bound:** the ad-hoc price is the most a CPO gets per kWh. Sessions paid with a mobility-provider contract earn the CPO a negotiated roaming fee instead (amount not found). A court ruling in Oct 2026 shows the gap: EWE Go charged 79 ct ad hoc and 52 ct to its own contract customers (gross) [17].
 - **Projection vs today:** Agora's values are an expected 2030 build-out in 2021 prices; the 2026 component prices [3] put the DC default in the lower half of today's range.
 
-**Check with the defaults** (derived, 2-point site, no greenhouse-gas quota): break-even occupancy per point is
-- **AC: 24% (5.8 h per day)**, below today's AC 90th percentile (30.8%); was 33% before the recheck. With the 9.0 ct quota it falls to 16% (3.8 h), with 5.4 kW delivered to 13% (3.2 h).
-- **DC: 12% (2.9 h per day)**, between today's DC median (9.5%) and 75th percentile (14.9%); unchanged, because the higher energy cost offsets the lower investment. With the quota 9.3% (2.2 h); with energy at 19.9 ct 9.8% (2.3 h).
-- *Consequence:* AC sites now pass the profit check where usage is above about today's 75th–90th percentile. Delivered AC power, the quota and the energy cost decide this, so they come first in the economic sensitivity check (§8). This still matches Hecht et al. [6]: most charging points in Germany don't cover their costs, slow AC points least of all.
+**Check with the defaults** (derived, 2-point site, decided values of 9 Dec 2026): break-even occupancy per point is
+- **AC: 20% (4.7 h per day)** at 23 ct energy cost, just below today's AC 75th percentile (19.8%); with 20 ct it would be 17% (4.1 h), with the sourced 27 ct 24% (5.8 h).
+- **DC: 14% (3.4 h per day)**, just below today's DC 75th percentile (14.9%); the demand charge raises it from 12%.
+- *Consequence:* both classes pass the profit check only at sites predicted to be busier than today's typical station. The AC result hinges on the energy cost (23 ct, sourced 27 ct) and the delivered power (5.4 kW: 9.5%), so both lead the economic sensitivity check (§8). This matches Hecht et al. [6]: most charging points in Germany don't cover their costs, slow AC points least of all.
 
 **Sources**
 1. Netze BW connection works (€600 plus €20 per metre), as quoted in [3]; Netze BW's own connection price sheet was not opened.
@@ -207,10 +221,9 @@ The v1 rows stay. New rows:
 
 | Item | Current leaning / default | What decides it |
 |---|---|---|
-| Competition features monotone (§4) | Yes: they may only lower a prediction | Competition check (§8) |
-| Target utilization default (§5) | Standard = 90th percentile of today's occupancy per class | Economic sensitivity (§8); team and supervisor view |
-| Cost and revenue values (§9) | Table rechecked 8 Dec 2026 with Netze BW 2026 price sheets and 2026 prices; weakest: delivered power, CPO revenue for contract sessions, DC demand charge, DC per-site cost without a nearby grid transformer; open: quota by default, DC energy cost; DC 50 kW and 350 kW build types incomplete (connection level, transformer cost) | CPO roaming fees; economic sensitivity (§8) |
-| Annualization (§9) | Annuity with a discount rate (r = 0 allowed) | Cost table; supervisor view |
+| Cost and revenue values (§9) | Table rechecked 8 Dec 2026; decided 9 Dec 2026: annuity at 4%, no greenhouse-gas quota, DC energy 27 ct, DC demand charge in running costs, no case for DC sites without a nearby grid transformer. Weakest: delivered power, CPO revenue for contract sessions; DC 50 kW and 350 kW build types incomplete (connection level, transformer cost) | CPO roaming fees; economic sensitivity (§8) |
+
+Decided on 9 Dec 2026 and moved out of this table: monotone competition features (§4), target utilization default Standard = 90th percentile (§5), annualization by annuity with r = 4% (§9), AC energy cost 23 ct (§9), sample weights √valid days (§5), low-confidence rank condition (§7), minimum distance to existing stations AC 250 m / DC 1,000 m (§9).
 
 ---
 

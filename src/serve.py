@@ -18,6 +18,12 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def end_headers(self):
+        # Revalidate every file: after a pipeline run or a code change the browser never mixes an old page with new data
+        # (unchanged files still come from the cache via 304 Not Modified)
+        self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def do_POST(self):
         if self.path != "/log-error":
             self.send_error(404)

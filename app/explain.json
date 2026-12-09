@@ -1,0 +1,175 @@
+{
+  "_note": "Info-point texts. Keys are referenced by data-info attributes in index.html and app.js. Each entry: title, text (or items), ref (decision record v2: notes and concepts/demand_estimation_v2.md).",
+  "strategy": {
+    "title": "Strategy",
+    "text": "The page maximizes annual profit per euro invested: the most profitable sites that fit the budget. Coverage (serve under-supplied residents) and a mix of both are planned for later.",
+    "ref": "Decision record v2 §9"
+  },
+  "area": {
+    "title": "Area of examination",
+    "text": "Only candidates inside the area can be picked. Features, competition and spacing still use all of Baden-Württemberg, so stations just outside the border count.",
+    "ref": "user_input.md #1"
+  },
+  "area_radius": {
+    "title": "Radius",
+    "text": "Type a town (all Baden-Württemberg municipalities) or click the map to set the centre, then the radius in km; the map zooms to the circle. A candidate is inside if its straight-line distance to the centre is at most the radius. A street-level address search would need an external geocoding service.",
+    "ref": "user_input.md #1"
+  },
+  "area_kreis": {
+    "title": "Landkreise",
+    "text": "Pick one or more Landkreise or Stadtkreise (BKG VG250 boundaries). Every candidate is assigned to the Kreis it lies in. You can also click a Kreis on the map to add or remove it.",
+    "ref": "user_input.md #1"
+  },
+  "charger_type": {
+    "title": "Charger type",
+    "text": "Choose AC (11 kW per point), DC (150 kW per point) or both. Every candidate already has a type from the context rule: motorway services or junctions, primary roads and supermarkets become DC, everything else AC. So 'DC only' can only pick those spots.",
+    "ref": "Decision record v2 §6"
+  },
+  "budget": {
+    "title": "Budget",
+    "text": "One euro budget for AC and one for DC, because a charge point operator chooses the AC/DC mix as a business decision and occupancy is not comparable between the two. The optimizer fills each budget separately; AC and DC are never ranked against each other. Money is net of value-added tax.",
+    "ref": "Decision record v2 §1, §9"
+  },
+  "budget_detailed": {
+    "title": "Build types and costs",
+    "text": "Investment of a site = fixed cost per site + grid contribution × (connection power − free kW) + cost per point × points. Each year the site pays its investment times the annuity factor (lifetime and discount rate) plus running costs. Revenue is the delivered energy times price plus quota, minus the energy cost. The defaults are the cost table of the decision record; sources and open points are listed there. Change a value to test your own offer; Reset restores the defaults.",
+    "ref": "Decision record v2 §9"
+  },
+  "adv_level": {
+    "title": "Target utilization of a new point",
+    "text": "A point is only added while the site's demand is higher than the target utilization: the share of the day a point is in use. The levels are percentiles of today's occupancy per point of stations with usage data: Comfortable = 75th percentile (more points, more spare capacity), Standard = 90th, Lean = 95th (fewer points, busier). The table shows each target as hours per point per day. A pair of points is dropped again if it does not add profit.",
+    "ref": "Decision record v2 §5"
+  },
+  "adv_max_points": {
+    "title": "Max points per site",
+    "text": "Caps the sizing rule. Without a cap, a very busy predicted site would get more points than any real site of its kind (default 8 AC, 12 DC). When the cap applies, the pick says so.",
+    "ref": "Decision record v2 §5"
+  },
+  "adv_spacing": {
+    "title": "Minimum spacing between picks",
+    "text": "Predictions are independent, so three spots 100 m apart could all be picked and count the same demand three times. A candidate is skipped if an earlier pick of the same type lies closer than this distance. The values are judgement, not fitted.",
+    "ref": "Decision record v2 §9 (spacing rule)"
+  },
+  "adv_existing": {
+    "title": "Minimum distance to existing stations",
+    "text": "A candidate closer than this distance to an existing public station of the same type (from the Bundesnetzagentur register, AC below 50 kW, DC from 50 kW) is not eligible. Without the rule most picks sit right next to existing stations, because the number of residents drives the prediction and nearby stations lower it only a little. Defaults: AC 250 m (about a 3-minute walk), DC 1,000 m (1–2 minutes' drive). The values are judgement, not fitted; 0 switches the rule off.",
+    "ref": "src/params.py EXISTING_SPACING_M; sensitivity in docs/results/economic_sensitivity.md"
+  },
+  "adv_lowconf_km": {
+    "title": "Low-confidence distance",
+    "text": "A candidate is flagged as low confidence when the nearest site with usage data is further away than this distance, or when some key features lie outside the range the model was trained on. The default distance comes from the error-by-distance analysis in docs/results/validation.md; the feature-range rule has no setting.",
+    "ref": "Decision record v2 §7"
+  },
+  "adv_hide_low": {
+    "title": "Hide low-confidence candidates",
+    "text": "Removes candidates with the low-confidence flag before optimizing, so only sites with reliable predictions can be picked. Off by default.",
+    "ref": "Decision record v2 §7"
+  },
+  "optimizer": {
+    "title": "How the picks are made",
+    "text": "Per type: candidates closer than the minimum distance to an existing station of the same type are left out. For every other candidate in the area, size the site (points by the target-utilization rule, capped, then drop pairs that add no profit) and compute its annual profit and investment. Candidates with profit of zero or less are never picked. The rest are ranked by profit divided by investment; a candidate is skipped if an earlier pick of the same type is within the spacing distance or if its investment no longer fits the remaining budget. It is a greedy rule, not a proven optimum.",
+    "ref": "Decision record v2 §5, §9"
+  },
+  "model": {
+    "title": "Prediction model",
+    "text": "A random forest trained on the usage of 4,583 sites. It predicts the mean occupancy per point at 2 points from features such as residents, income, electric-vehicle share, nearby stations and distance to major roads. It was validated with spatial cross-validation: whole regions are held out, so the score reflects new places, not neighbours of training sites. Metrics are in docs/results/metrics.md.",
+    "ref": "Decision record v2 §3, §4; docs/results/metrics.md"
+  },
+  "limits": {
+    "title": "Limits",
+    "items": [
+      "The usage feed covers only about a third of stations and favours larger networks; usage of the rest is unseen.",
+      "Occupancy is not demand: overnight AC looks busy, and AC and DC are not comparable.",
+      "Price, a strong usage driver, is not a model input.",
+      "Money figures are estimates from the cost table; several inputs are still to be rechecked (see the warning in the cost panel).",
+      "Residents drive the prediction and nearby stations lower it only a little, so without a rule the picks would sit next to existing stations. The minimum distance to existing stations (default AC 250 m, DC 1,000 m) prevents that; its values are judgement. Sites far from stations with usage data are marked low confidence.",
+      "The optimizer is deliberately simple (greedy, hard spacing). Competition does not change as picks are added."
+    ],
+    "ref": "demand_limitations_v1.md, optimization_limitations_v1.md, decision record v2"
+  },
+  "budget_summary": {
+    "title": "Budget summary",
+    "text": "Per type: the budget, how much the picks use, the number of picks, their total annual profit, and how many candidates in the area are profitable at all. A remainder is normal: the next-best site no longer fits, and the optimizer then tries cheaper sites further down the ranking. If no candidate is profitable, the cost settings (price, energy cost, investment) leave no room for a site in this area.",
+    "ref": "Decision record v2 §9"
+  },
+  "picks": {
+    "title": "Recommended sites",
+    "text": "Ranked by annual profit divided by investment within their type. Candidates are public parking sites (OpenStreetMap and MobiData BW). Click a row or a marker for details and Street View. Change the number of points in a row to see the effect; an override skips the profit check.",
+    "ref": "Decision record v2 §9"
+  },
+  "hours_per_point": {
+    "title": "Hours per point per day",
+    "text": "The model predicts mean occupancy per point (the share of the day a point is in use) at 2 points. Shown as hours: 0.15 → 3.6 h per point per day. After sizing, the hours actually served are spread over the recommended number of points. The list also shows annual profit and payback in years (investment divided by yearly cash flow; a dash means the site never pays back).",
+    "ref": "Decision record v2 §3, §5, §9"
+  },
+  "points": {
+    "title": "Number of points",
+    "text": "Start from the site demand D (predicted point-hours per day at 2 points). The rule picks the smallest even number of points at which each point is used at most the target utilization, capped at the maximum. Then pairs of points are dropped while the last pair adds no profit. On the map, the yellow badge shows this number; you can override it per pick in the results list.",
+    "ref": "Decision record v2 §5"
+  },
+  "demand": {
+    "title": "Site demand D and served hours H",
+    "text": "D is the predicted demand in point-hours per day (occupancy × 2 points × 24 h). H is what the site can serve with its points: at most points × 24 h × target utilization. Energy per day = H × delivered power; sales and energy cost follow from it.",
+    "ref": "Decision record v2 §5, §9"
+  },
+  "site_cost": {
+    "title": "Investment",
+    "text": "Fixed cost per site, plus the grid contribution for power above the free kW, plus the cost per point times the number of points. It is what the pick takes from its budget. Costs are net of value-added tax and come from the cost table of the decision record.",
+    "ref": "Decision record v2 §9"
+  },
+  "confidence": {
+    "title": "Low confidence",
+    "text": "The estimate is less reliable for one of two reasons: the site is far from every station with usage data (distance rule from docs/results/validation.md, adjustable under Advanced), or some key features lie outside the range of the data the model was trained on. The popup names the reason.",
+    "ref": "Decision record v2 §7"
+  },
+  "dc_reason": {
+    "title": "Why AC or DC",
+    "text": "The context rule: within 300 m of motorway services, rest areas or junctions, within 25 m of a primary road, or within 100 m of a supermarket becomes DC (150 kW build type); otherwise AC (11 kW build type).",
+    "ref": "Decision record v2 §6"
+  },
+  "layer_candidates": {
+    "title": "Candidate sites",
+    "text": "All public parking sites in the area (private, permit-only and closed parking excluded), coloured by their AC/DC type from the context rule. Only these can be picked.",
+    "ref": "Decision record v2 §9"
+  },
+  "layer_usage": {
+    "title": "Expected usage (500 m cells)",
+    "text": "Expected occupancy of a typical station in each 500 m cell, shown as hours per point per day, for an AC or a DC station (switch below). Cell defaults: surface parking, no fee. It is a map layer for orientation, not an optimizer input.",
+    "ref": "Decision record v2 §9"
+  },
+  "layer_overused": {
+    "title": "Overused stations",
+    "text": "Stations with usage data (MobiData BW feed) that had a fully occupied hour on more days than 3 in 4 of their peers, from at least 14 valid days. Context only, not an optimizer input, because the feed favours big networks.",
+    "ref": "Decision record v2 §5"
+  },
+  "layer_stations": {
+    "title": "Existing stations",
+    "text": "All Baden-Württemberg charging stations in the Bundesnetzagentur register (1 Sep 2026). The model uses them as competition features.",
+    "ref": "Decision record v2 §4"
+  },
+  "nearest_station": {
+    "title": "Nearest station with usage data",
+    "text": "Distance to the nearest charging station whose occupancy we observe in the MobiData BW feed. The model learns from these stations, so estimates far from them are less certain.",
+    "ref": "Decision record v2 §2, §7"
+  },
+  "streetview": {
+    "title": "Street View",
+    "text": "Google Street View at the site, the keyless embed. Imagery can be years old or missing in rural areas; use it to check access, space and surroundings.",
+    "ref": "explorer/js/streetview.js"
+  },
+  "demand_years": {
+    "title": "Site demand by year",
+    "text": "Today is the model's prediction; it alone decides the picks and the points. Later years multiply it by the site's Kreis factor, capped at today's highest occupancy. They are scenarios, not forecasts, and never change the picks.",
+    "ref": "Decision record v2 §9"
+  },
+  "near_profitable": {
+    "title": "Close to profitable, not proposed",
+    "items": [
+      "For every municipality in the area that got no pick of this type, the page shows its best candidate.",
+      "Either the site is profitable but was not picked, because the spacing rule or the budget left no room for it, or it is unprofitable: then you see the hours per point per day it would need to break even next to the predicted hours.",
+      "Only the closest ten are listed (dashed markers with a question mark on the map). They are information only; the optimizer never picks a site with a profit of zero or less.",
+      "A few percent short means small changes to the cost settings (Detailed budget mode), for example the price or the delivered power, would make the site profitable."
+    ],
+    "ref": "decision record v2 §9 (profit per candidate)"
+  }
+}
