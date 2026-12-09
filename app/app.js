@@ -53,7 +53,7 @@ function themeChanged() {
   if (map) {
     map.getContainer().classList.toggle("tiles-muted", !dark);
     map.getContainer().classList.toggle("tiles-dark", dark);
-    if (mask) mask.setStyle({ fillColor: dark ? "#000000" : "#64748b", fillOpacity: dark ? 0.5 : 0.35 });
+    if (mask) mask.setStyle({ fillColor: dark ? "#000000" : "#475569", fillOpacity: dark ? 0.7 : 0.6 }); // grey outside BW
     styleKreise();
   }
 }
@@ -148,8 +148,16 @@ byId("popover-close").addEventListener("click", closePopover);
 // Map
 // ---------------------------------------------------------------------------
 const badenWuerttemberg = L.latLngBounds([47.5, 7.5], [49.8, 10.5]);
-const map = L.map("map", { preferCanvas: true, zoomControl: false, minZoom: 6 });
+// The view never reaches further than VIEW_MARGIN_KM beyond Baden-Wuerttemberg (pan and zoom out are limited)
+const VIEW_MARGIN_KM = 30;
+const viewBounds = L.latLngBounds(
+  [47.5 - VIEW_MARGIN_KM / 111, 7.5 - VIEW_MARGIN_KM / (111 * Math.cos((47.5 * Math.PI) / 180))],
+  [49.8 + VIEW_MARGIN_KM / 111, 10.5 + VIEW_MARGIN_KM / (111 * Math.cos((49.8 * Math.PI) / 180))],
+);
+const map = L.map("map", { preferCanvas: true, zoomControl: false, maxBounds: viewBounds, maxBoundsViscosity: 1 });
+const limitZoom = () => map.setMinZoom(map.getBoundsZoom(viewBounds)); // zoom at which the whole area just fits
 map.fitBounds(badenWuerttemberg);
+limitZoom();
 L.control.zoom({ position: "bottomright" }).addTo(map);
 L.control.scale({ position: "bottomright", imperial: false }).addTo(map);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -171,6 +179,7 @@ themeChanged();
 const areaLayer = L.layerGroup().addTo(map);
 const picksLayer = L.layerGroup().addTo(map);
 const candidatesLayer = L.layerGroup();
+const candidateRenderer = L.canvas({ padding: 0.5, tolerance: 6 }); // tolerance: small dots stay easy to hit
 const overusedLayer = L.layerGroup();
 const stationsLayer = L.layerGroup();
 const markers = new Map(); // candidate id -> pick marker
@@ -632,6 +641,17 @@ function eligible(i) {
   return C.existM[i] >= state.existing[TYPES[C.type[i]]];
 }
 
+function settingsFor(type, budget) {
+  return {
+    cost: costFor(type),
+    u: D.sizing.u_target[state.level][type],
+    maxPoints: state.maxPts[type],
+    spacing: state.spacing[type],
+    budget,
+    overrides: state.overrides,
+  };
+}
+
 function optimize(type, inArea) {
   const t = type === "AC" ? 0 : 1;
   const active = activeTypes().includes(type);
@@ -645,14 +665,7 @@ function optimize(type, inArea) {
     if (!eligible(i)) { nearExisting++; continue; } // existing-station spacing: not eligible, never reaches the optimizer
     list.push({ id: C.rows[i][C.col.id], lat: C.lat[i], lon: C.lon[i], occ: C.occ[i] });
   }
-  const settings = {
-    cost: costFor(type),
-    u: D.sizing.u_target[state.level][type],
-    maxPoints: state.maxPts[type],
-    spacing: state.spacing[type],
-    budget,
-    overrides: state.overrides,
-  };
+  const settings = settingsFor(type, budget);
   const result = optimizeType(list, settings);
   result.type = type;
   result.nearExisting = nearExisting;
@@ -667,19 +680,40 @@ function optimize(type, inArea) {
 // "Close to profitable": for every municipality in the area without a pick of this type, its best candidate.
 // Either it is profitable but was not picked (blocked by the spacing rule or the budget), or it is unprofitable and we
 // show how many hours per point per day it would need to break even. Display only; the optimizer is unchanged.
-function nearProfitable(type, list, result, s) {
+// One candidate sized and priced like a pick, with the hours per point it would need to break even
+function candidateEntry(i, type, s) {
   const c = s.cost;
+  const id = C.rows[i][C.col.id];
   const marginPerHour = c.delivered_kw * (c.price + c.quota - c.energy); // € per served point-hour
+  const site = sizeSite(C.occ[i], c, s.u, s.maxPoints, s.overrides.get(id) || null);
+  const neededPerPoint = marginPerHour > 0 ? site.annualCost / (marginPerHour * 365) / site.n : Infinity;
+  const shortfall = site.profit > 0 ? 0 : 1 - site.hoursPerPoint / neededPerPoint;
+  return { ...site, id, i, type, points: site.n, low: Boolean(C.low[i]), near: true, neededPerPoint, shortfall };
+}
+
+// Popup for a clicked candidate dot; a candidate that is a pick or in the near list opens that entry instead
+function openCandidate(i) {
+  const type = TYPES[C.type[i]];
+  const id = C.rows[i][C.col.id];
+  if (markers.has(id)) {
+    selectPick(id, false);
+    markers.get(id).openPopup();
+    return;
+  }
+  const pick = candidateEntry(i, type, settingsFor(type, 0));
+  L.popup(popupOptions()).setLatLng([C.lat[i], C.lon[i]]).setContent(() => popupContent(pick, 0)).openOn(map);
+}
+
+function nearProfitable(type, list, result, s) {
   const picked = new Set(result.picks.map((p) => C.gem[p.i]));
   const best = new Map(); // municipality -> entry
   for (const cand of list) {
     const i = C.byId.get(cand.id);
     const g = C.gem[i];
     if (picked.has(g)) continue;
-    const site = sizeSite(cand.occ, c, s.u, s.maxPoints, s.overrides.get(cand.id) || null);
-    const neededPerPoint = marginPerHour > 0 ? site.annualCost / (marginPerHour * 365) / site.n : Infinity;
-    const shortfall = site.profit > 0 ? 0 : 1 - site.hoursPerPoint / neededPerPoint;
-    const entry = { ...site, id: cand.id, i, type, points: site.n, low: Boolean(C.low[i]), near: true, neededPerPoint, shortfall };
+    const entry = candidateEntry(i, type, s);
+    const { shortfall } = entry;
+    const site = entry;
     const prev = best.get(g);
     if (!prev || shortfall < prev.shortfall || (shortfall === prev.shortfall && site.profit > prev.profit)) best.set(g, entry);
   }
@@ -874,7 +908,7 @@ function renderPicks() {
           title: `${type} #${rank + 1}: ${pick.points} points`,
           keyboard: false,
         })
-        : L.circleMarker([C.lat[pick.i], C.lon[pick.i]], { pane: "picks", radius: 3 + Math.min(pick.points, 12) / 3, color: "#ffffff", weight: 1, fillColor: cssVar(type === "AC" ? "--ac" : "--dc"), fillOpacity: 0.9 });
+        : L.circleMarker([C.lat[pick.i], C.lon[pick.i]], { pane: "picks", radius: 3 + Math.min(pick.points, 12) / 3, color: "#ffffff", weight: 1, fillColor: cssVar(type === "AC" ? "--ac" : "--dc"), fillOpacity: 0.9, bubblingMouseEvents: false });
       marker.bindPopup(() => popupContent(pick, rank), popupOptions());
       marker.on("click", () => selectPick(pick.id, false));
       marker.addTo(picksLayer);
@@ -1029,6 +1063,7 @@ function selectPick(id, fly) {
 map.on("popupopen", () => document.querySelector(".map-wrap").classList.add("popup-open"));
 map.on("popupclose", () => document.querySelector(".map-wrap").classList.remove("popup-open"));
 map.on("resize", () => {
+  limitZoom();
   if (ready) renderPicks();
 });
 
@@ -1051,7 +1086,12 @@ function drawCandidates() {
     total++;
     if (drawn >= MAX_CANDIDATE_DOTS) continue;
     drawn++;
-    L.circleMarker([C.lat[i], C.lon[i]], { radius: 2.5, stroke: false, fillColor: colors[C.type[i]], fillOpacity: 0.55, interactive: false }).addTo(candidatesLayer);
+    const dot = L.circleMarker([C.lat[i], C.lon[i]], {
+      renderer: candidateRenderer, radius: 2.5, stroke: false, fillColor: colors[C.type[i]], fillOpacity: 0.55,
+      bubblingMouseEvents: false, // a click on a candidate must not toggle the Landkreis or move the radius centre
+    });
+    dot.on("click", () => openCandidate(i));
+    dot.addTo(candidatesLayer);
   }
   candidatesLayer.total = total;
   candidatesLayer.drawn = drawn;
