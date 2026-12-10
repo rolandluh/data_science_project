@@ -1,0 +1,76 @@
+{
+ "AC": {
+  "test_sites": 283,
+  "k": 57,
+  "spacing_m": 500,
+  "rows": {
+   "model (pick rule)": {
+    "picks": 57,
+    "mean_occupancy": 0.15800145396089066,
+    "mean_lifetime_profit": -485.3087873284723,
+    "share_profitable": 0.47368421052631576
+   },
+   "nearest neighbours": {
+    "picks": 57,
+    "mean_occupancy": 0.14496681357894445,
+    "mean_lifetime_profit": -1631.0904897407438,
+    "share_profitable": 0.38596491228070173
+   },
+   "supply gap": {
+    "picks": 57,
+    "mean_occupancy": 0.145639326263102,
+    "mean_lifetime_profit": -1631.1200246448982,
+    "share_profitable": 0.38596491228070173
+   },
+   "random (mean of 100)": {
+    "picks": 57.0,
+    "mean_occupancy": 0.1110174986242261,
+    "mean_lifetime_profit": -4572.274798269526,
+    "share_profitable": 0.24105263157894735
+   },
+   "all test sites": {
+    "picks": 283,
+    "mean_occupancy": 0.10927978857112336,
+    "mean_lifetime_profit": -4723.583670560789,
+    "share_profitable": 0.2332155477031802
+   }
+  }
+ },
+ "DC": {
+  "test_sites": 323,
+  "k": 65,
+  "spacing_m": 3000,
+  "rows": {
+   "model (pick rule)": {
+    "picks": 65,
+    "mean_occupancy": 0.13528414776019915,
+    "mean_lifetime_profit": 32553.1176112275,
+    "share_profitable": 0.5538461538461539
+   },
+   "nearest neighbours": {
+    "picks": 65,
+    "mean_occupancy": 0.09041166206178236,
+    "mean_lifetime_profit": -48531.89559468115,
+    "share_profitable": 0.23076923076923078
+   },
+   "supply gap": {
+    "picks": 65,
+    "mean_occupancy": 0.09211892849175732,
+    "mean_lifetime_profit": -44662.112211961125,
+    "share_profitable": 0.24615384615384617
+   },
+   "random (mean of 100)": {
+    "picks": 65.0,
+    "mean_occupancy": 0.10051892295492937,
+    "mean_lifetime_profit": -30056.917688859274,
+    "share_profitable": 0.2866153846153846
+   },
+   "all test sites": {
+    "picks": 323,
+    "mean_occupancy": 0.10151828889871782,
+    "mean_lifetime_profit": -28290.155627396536,
+    "share_profitable": 0.29102167182662536
+   }
+  }
+ }
+}

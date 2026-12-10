@@ -1093,34 +1093,20 @@
   padding: 0 4px 4px;
 }
 
-.level-table {
-  width: 100%;
-  margin-top: 6px;
-  border-collapse: collapse;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+/* Pair-by-pair justification of the number of points: built pairs bold, the first pair that does not pay muted */
+.pair-table thead th {
+  vertical-align: bottom;
+  line-height: 1.2;
 }
 
-.level-table th,
-.level-table td {
-  padding: 2px 4px;
-  text-align: right;
-  border-bottom: 1px solid var(--border);
+.pair-table tr.is-built td,
+.pair-table tr.is-built th[scope="row"] {
+  font-weight: 600;
+  color: var(--text);
 }
 
-.level-table th {
-  font-weight: 500;
-  color: var(--text-2);
-}
-
-.level-table th:first-child,
-.level-table th[scope="row"] {
-  text-align: left;
-}
-
-.level-table tr.is-current {
-  font-weight: 700;
-  background: var(--accent-soft);
+.pair-table tr:not(.is-built) td {
+  color: var(--text-3);
 }
 
 .usage-type {

@@ -14,6 +14,7 @@ from shapely.geometry import box
 from sklearn.neighbors import KDTree
 
 from extract_occupancy import save_daily_occupancy, save_occupancy_workbook
+from extract_profile import save_profile_and_sites
 from extract_traffic import save_traffic_counters
 
 URL = "https://daten.gdz.bkg.bund.de/produkte/vg/vg250_ebenen_0101/2020/vg250_01-01.geo84.shape.ebenen.zip"
@@ -741,6 +742,7 @@ def main():
     save_traffic_counters()
     save_daily_occupancy()
     save_occupancy_workbook()
+    save_profile_and_sites()  # hourly profile and virtual sites for the Erlang sizing (optimizer_v1 §4)
 
 
 if __name__ == "__main__":

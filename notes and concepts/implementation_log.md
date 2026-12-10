@@ -157,8 +157,44 @@ Order: extract → prepare → analyze → evaluate → validate → predict →
 - Docs updated: `CLAUDE.md`, `README.md`, `app/README.md`, `todos.md`, decision records v1 / v2.
 - Pipeline rerun from analyze: 16 min; 38 tests pass.
 
+## Optimizer v1: Erlang sizing over the lifetime (10 Dec 2026)
+
+Brings the code to `optimizer_v1.md` §4–§8 as agreed with the supervisor. Design and plan:
+`docs/superpowers/specs/2026-12-10-optimizer-v1-erlang-sizing-design.md`, `docs/superpowers/plans/2026-12-10-optimizer-v1-erlang-sizing.md`.
+
+- **Hourly profile** (`src/extract_profile.py`, one pass over the 36 weekly history files, 28 min): point-hours per
+  local hour on valid station-days, per class, weekday and weekend, normalized so 5/7 × weekday sum + 2/7 × weekend
+  sum = 1. Station-days: AC 329,250 weekday / 147,668 weekend, DC 92,691 / 41,407. AC is flat with an overnight base
+  (peak 11:00, 1.43 × the hourly mean); DC peaks at midday (1.63 ×) and is busier at weekends. The same pass writes
+  virtual 2/4/6-point curves of 749 large sites (median ≥ 6 live points; 436 AC, 313 DC).
+- **Sizing** (`src/optimize.py`, mirrored in `app/js/optimizer.js`): Erlang loss model per hour slot; offered demand
+  backed out from the predicted occupancy at 2 points by bisection (capped and flagged at 95 %; no candidate reaches
+  it); lifetime profit (net present value) over 8 years with demand growth (Kreis factors when
+  `data/raw/standorttool_kreise.csv` exists, else 5 % per year, switch in the page); size = the n in {2, 4, …, cap}
+  with the highest lifetime profit; ranking by lifetime profit ÷ investment. Per pick: payback, expansion year, grid
+  size (best size in year 5), pair table, cap flag. The Comfortable / Standard / Lean levels are removed.
+- **Result:** sizes stay at 2 almost everywhere. AC: no candidate above 2 (highest prediction 41.8 %: the 3rd and 4th
+  point rescue about 5 h per day, worth about €1,170 per year against about €2,000 per year for the pair). DC: 24
+  candidates at 4 points (prediction ≥ 36 %). Whole BW with the placeholder budgets: AC 5,148 profitable, 45 picks;
+  DC 1,866 profitable, 11 picks; break-even AC 16.1 % (3.9 h), DC 11.6 % (2.8 h) with growth; 19.6 % / 14.1 % without
+  growth (= the old annual break-even). Growth roughly quadruples the AC profitable set (1,242 → 5,148).
+- **Erlang calibration** (`docs/results/erlang_calibration.md`): median relative error of the served share at 2 / 4 /
+  6 points: AC −0.2 % / −0.0 % / −0.0 %, DC −4.6 % / −0.2 % / −0.0 %. Erlang below the virtual curve is expected (the
+  virtual curve counts drivers who would have been turned away); it is not above it, so the profile is not too flat.
+- **Backtest** (`docs/results/backtest.md`, new-site test, top 20 % with spacing): observed mean occupancy of the
+  picks, model / nearest neighbours / supply gap / random: AC 15.8 % / 14.5 % / 14.6 % / 11.1 %; DC 13.5 % / 9.0 % /
+  9.2 % / 10.1 %. Share of picks profitable with their observed occupancy: AC 47 % vs random 24 %; DC 55 % vs 29 %.
+- **Page:** data version 4 (`candidates.json` gets `demand`, `sat`; `sizing.json` the profiles; `defaults.json`
+  `growth`). Served curves are cached per candidate and computed up to 4 points first, extended only when 4 points
+  beat 2 (exact: lifetime profit is concave in the number of points). The "close to profitable" list builds the full
+  detail only for its 10 entries. Whole BW: growth change 1.2–1.3 s, budget change 0.3 s.
+- Tests: 57 pass (Python–JavaScript agreement for growth on, off, and Kreis factors with a 3-year lifetime; Erlang,
+  inversion, growth, sizes, expansion year, calibration, backtest).
+
 ## Open points for the team
 
-1. Target levels accept only stored percentiles (0.5, 0.75, 0.9, 0.95, 0.99).
-2. 2030 / 2035 factors: add `data/raw/standorttool_kreise.csv` by hand if wanted.
+1. Sizes stay at 2 almost everywhere with the current costs and predictions (see above). Expected given the costs,
+   but worth discussing: is a pair of AC points really €2,000 per year, and does the model's shrinking of high
+   predictions hide sites that would need 4?
+2. 2030 / 2035 factors: add `data/raw/standorttool_kreise.csv` by hand if wanted (replaces the flat 5 % growth).
 3. Hosting not started (not needed for now).

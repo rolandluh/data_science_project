@@ -9,10 +9,12 @@ data/processed/model/). Sites, features and candidates are always read from data
 2. Feed vs register: how far the occupancy feed (about a third of all stations) differs from the register (coverage bias).
 3. Competition check: partial dependence of the monotone and the unconstrained forest (v2 §4, §8).
 4. Grouped permutation importance on the new-site test (out of sample).
+5. Erlang calibration (optimizer_v1 §4): at large existing sites, the measured virtual k-point curves (served hours when
+   at most k points may be busy, src/extract_profile.py) against the Erlang loss model with the class profile.
 
 Outputs (overwritten): docs/results/validation.md (docs/results/quick/ for a quick run), the plots
-error_vs_distance.png, competition_pd.png, importance_newsite.png next to it, and <dir>/validation.json
-(key low_confidence_m is read by later pipeline steps).
+error_vs_distance.png, competition_pd.png, importance_newsite.png next to it, docs/results/erlang_calibration.md, and
+<dir>/validation.json (key low_confidence_m is read by later pipeline steps).
 """
 import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
 import argparse
@@ -32,7 +34,9 @@ from scipy.stats import spearmanr  # noqa: E402
 from sklearn.neighbors import KDTree  # noqa: E402
 
 import analyze  # noqa: E402
+import extract_profile as XP  # noqa: E402
 import features as F  # noqa: E402
+import optimize as O  # noqa: E402
 import params as P  # noqa: E402
 
 # --- Constants not in params.py (assumed) ----------------------------------------------------------------------------
@@ -425,6 +429,62 @@ def write_report(path, ev, reg, comp, imp):
     path.write_text("\n".join(L), encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------
+# Erlang calibration (optimizer_v1 §4)
+# ---------------------------------------------------------------------------
+def erlang_calibration(sites, profile, ks=P.CALIBRATION_K):
+    """Per class and k: measured s_k / s_full of large sites against Erlang S_k(D) / D with D = s_full.
+
+    Large sites are rarely full, so their served hours stand in for the arriving demand D. Relative error = Erlang /
+    measured - 1 (negative: Erlang serves less than the virtual k-point station).
+    """
+    out = {}
+    for cls in ("AC", "DC"):
+        g = sites[(sites["cls"] == cls) & (sites["s_full"] > 0)]
+        if g.empty:
+            out[cls] = None
+            continue
+        D = g["s_full"].to_numpy()
+        S = O.served_curves(D, np.ones(1), O.hour_slots(profile, cls), max(ks))[:, 0, :]
+        rows = {}
+        for k in ks:
+            measured = g[f"s_{k}"].to_numpy() / D
+            erlang = S[:, k] / D
+            rel = erlang / measured - 1
+            rows[k] = {"sites": int(len(g)), "measured_median": float(np.median(measured)), "erlang_median": float(np.median(erlang)),
+                       "rel_error_median": float(np.median(rel)), "rel_error_mean": float(np.mean(rel)),
+                       "share_within_10pct": float(np.mean(np.abs(rel) <= 0.10))}
+        out[cls] = rows
+    return out
+
+
+def write_calibration(path, cal, n_sites):
+    lines = ["# Erlang calibration", "",
+             f"Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC} by `python src/validate.py` (optimizer_v1 §4). "
+             f"{n_sites} large existing sites (median of at least {P.CALIBRATION_MIN_POINTS} live points, at least "
+             f"{P.MIN_VALID_DAYS} valid days; `{P.VIRTUAL_SITES_OUT.name}` from `src/extract_profile.py`).", "",
+             "For each site, the measured share of its served point-hours that a virtual k-point station would have "
+             "served (at most k points busy at any moment) is compared with the Erlang loss model run with the class's "
+             "hourly profile and the site's served hours as arriving demand. Relative error = Erlang / measured − 1.", "",
+             "**How to read it:** the virtual curve counts a driver who would have been turned away once a point frees "
+             "up, so it overstates what a real k-point station serves: by a few percent at light demand and up to about "
+             "a fifth at heavy demand (optimizer_v1 §4). Erlang somewhat below the measured curve is therefore expected. "
+             "Erlang clearly *above* it would mean the profile is too flat and sizes too small. Report only: any change "
+             "to the profile is a team decision.", ""]
+    for cls, rows in cal.items():
+        lines += [f"## {cls}", ""]
+        if rows is None:
+            lines += ["No large sites of this class.", ""]
+            continue
+        lines += ["| k points | Sites | Measured share served (median) | Erlang share served (median) | Relative error (median) | Relative error (mean) | Within ±10 % |",
+                  "|---|---|---|---|---|---|---|"]
+        for k, r in rows.items():
+            lines.append(f"| {k} | {r['sites']:,} | {r['measured_median']:.1%} | {r['erlang_median']:.1%} | "
+                         f"{r['rel_error_median']:+.1%} | {r['rel_error_mean']:+.1%} | {r['share_within_10pct']:.0%} |")
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dir", default=str(P.MODEL_DIR), help="model directory (default data/processed/model)")
@@ -456,6 +516,11 @@ def main():
         print("4/4 Permutation importance")
         imp = grouped_importance(sites, X, dir_, res_dir)
 
+    print("5/5 Erlang calibration")
+    virtual = pd.read_parquet(F._require(P.VIRTUAL_SITES_OUT))
+    cal = erlang_calibration(virtual, XP.load_profile())
+    write_calibration(res_dir / "erlang_calibration.md", cal, len(virtual))
+
     write_report(res_dir / "validation.md", ev, reg, comp, imp)
     out = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
            "low_confidence_m": ev["low_confidence_m"], "reference_mae": ev["reference_mae"], "reference_spearman": ev["reference_spearman"],
@@ -464,7 +529,8 @@ def main():
            "candidate_share_by_bin": ev["candidate_share_by_bin"],
            "smd": None if reg is None else {k: v["smd"] for k, v in reg["rows"].items()},
            "competition_rises_unconstrained": {f: {c: d[c]["unconstrained"] for c in ("AC", "DC")} for f, d in comp["rises"].items()},
-           "importance": None if imp is None else imp["groups"]}
+           "importance": None if imp is None else imp["groups"],
+           "erlang_calibration": {c: None if r is None else {str(k): v for k, v in r.items()} for c, r in cal.items()}}
     (dir_ / "validation.json").write_text(json.dumps(clean(out), indent=1), encoding="utf-8")
     print(f"Saved {res_dir / 'validation.md'}, plots, and {dir_ / 'validation.json'}")
 

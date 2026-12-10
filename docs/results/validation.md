@@ -1,6 +1,6 @@
 # Model diagnostics
 
-Generated 2026-12-09 12:13 UTC. Errors are shown as mean absolute error (MAE) in occupancy share; multiply by 24 for hours per point per day.
+Generated 2026-12-10 09:32 UTC. Errors are shown as mean absolute error (MAE) in occupancy share; multiply by 24 for hours per point per day.
 
 ## 1. Error versus distance to the nearest training site
 

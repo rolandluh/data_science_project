@@ -29,13 +29,14 @@ Per class (AC / DC). Defaults come from the cost table (§5), each marked as sou
 | Delivered power while plugged in | kW | Energy and revenue (§5) |
 | Price per kWh (net) | ct/kWh | Revenue (§5) |
 | Energy cost per kWh | ct/kWh | Margin (§5) |
-| Lifetime | years | Annualized investment (§5) |
-| Discount rate | % per year | Annualized investment (§5) |
+| Lifetime | years | Years of the lifetime profit (net present value, §4-§5) |
+| Discount rate | % per year | Discounting of the lifetime profit (§5) |
 
 ## Advanced settings (collapsed, defaults are fine)
 
 | Input | Default | What it changes | Status |
 |---|---|---|---|
+| Demand growth | on; 5 % per year (Kreis StandortTOOL factors instead when `data/raw/standorttool_kreise.csv` exists, then the rate is hidden) | Demand in each year of the lifetime, so the size and the lifetime profit (§4 lifetime version) | ✅ (10 Dec 2026) |
 | Max points per site | 8 AC / 12 DC | Caps sizing (§4) | ✅ |
 | Points per site, per pick | from sizing | User override for a single site | ✅ |
 | Minimum spacing between picks | one value per class, larger for DC (still to set) | Spacing rule (§9) | ✅ rule / ❓ values |

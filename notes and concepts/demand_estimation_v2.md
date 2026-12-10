@@ -2,7 +2,7 @@
 
 What changes from v1 (`demand_estimation_v1.md`) after the supervisor's feedback on the interim presentation (25 Nov 2026): the sizing rule (slide 13) was too confusing and not economic. The tool should maximize a CPO's profit: build where demand is high and there are few or no chargers, and aim for busy points rather than spare capacity.
 
-The optimizer concept (profit objective, sizing with the Erlang correction, economics, selection, scenarios) is collected in `optimizer_v1.md`. §5 (sizing), §8 (economic sensitivity) and §9 (profit, cost table, minimum distance to existing stations) here record what the code implements. Where the two differ: the cost table and the existing-station rule here are newer (9 Dec 2026) than `optimizer_v1.md` §5–6; the Erlang marginal-pair sizing in `optimizer_v1.md` §4 is newer than the target-utilization rule here (§5) but not implemented yet.
+The optimizer concept (profit objective, sizing with the Erlang correction, economics, selection, scenarios) is collected in `optimizer_v1.md`. §5 (sizing), §8 (economic sensitivity) and §9 (profit, cost table, minimum distance to existing stations) here record what the code implements. Where the two differ: the cost table and the existing-station rule here are newer (9 Dec 2026) than `optimizer_v1.md` §5–6; the Erlang marginal-pair sizing in `optimizer_v1.md` §4 is newer than the target-utilization rule here (§5) and replaced it in the code on 10 Dec 2026 (lifetime version with demand growth).
 
 A section marked "stays as in v1" is unchanged; v1 holds its full text. In a changed section, only the changed or new items are listed; everything else in that section stays as in v1.
 
@@ -25,7 +25,7 @@ As in v1, except:
 | Ranking within each budget | Predicted point-hours | Annual profit ÷ investment; unprofitable sites never picked | ✅ |
 | Energy and returns | Not shown | Shown per site as labelled estimates | ✅ |
 | Sample weights | Leaning yes (√valid days) | √valid days in the main model | ✅ |
-| Optimizer concept | In v1 | Collected in `optimizer_v1.md`; sizing there replaced by the Erlang marginal-pair rule (decided 9 Dec 2026, not implemented yet) | ✅ |
+| Optimizer concept | In v1 | Collected in `optimizer_v1.md`; sizing there replaced by the Erlang marginal-pair rule (decided 9 Dec 2026, implemented 10 Dec 2026) | ✅ |
 | Existing stations in the optimizer | Only through the competition features | Also a minimum distance to existing stations of the same class (AC 250 m, DC 1,000 m) | ✅ |
 
 ---
@@ -48,7 +48,7 @@ Stays as in v1.
 
 Stays as in v1, except:
 
-✅ **Peak occupancy is still not modelled.** Sizing uses the predicted mean (code: target-utilization rule, §5; decided replacement: Erlang model with an hourly profile, `optimizer_v1.md` §4); saturation is only the "overused stations" map layer (`optimizer_v1.md` §2).
+✅ **Peak occupancy is still not modelled.** Sizing uses the predicted mean through the Erlang model with an hourly profile (`optimizer_v1.md` §4, in the code since 10 Dec 2026; the target-utilization rule of §5 is retired); saturation is only the "overused stations" map layer (`optimizer_v1.md` §2).
 
 ✅ **The energy conversion feeds revenue** (`optimizer_v1.md` §5). Energy stays out of the target.
 
@@ -69,7 +69,7 @@ Stays as in v1, except:
 
 Stays as in v1 (RandomForest regressor, pooled AC/DC model, raw target, point count not a feature), except the sizing rule and one correction.
 
-✅ **Sizing: target-utilization rule** (changed 8 Dec 2026 after supervisor feedback; replaces v1's saturation rule). **Implemented in the code; superseded by the Erlang marginal-pair rule in `optimizer_v1.md` §4 (decided 9 Dec 2026), which is not implemented yet.**
+✅ **Sizing: target-utilization rule** (changed 8 Dec 2026 after supervisor feedback; replaces v1's saturation rule). **Superseded by the Erlang marginal-pair rule in `optimizer_v1.md` §4 (decided 9 Dec 2026, in the code since 10 Dec 2026); kept here as the record of the earlier rule. The Comfortable / Standard / Lean levels are removed from the code and the page.**
 1. The prediction for a candidate is read as occupancy at the reference size of 2 points (as in v1).
 2. Site demand D = occupancy × 2 × 24 point-hours per day (as in v1).
 3. Points n = 2 × ceil(D ÷ (2 × 24 × u_target)): the fewest points, in steps of 2 as in v1, that carry D at the target utilization.
@@ -111,7 +111,7 @@ Stays as in v1, except:
 - *Why:* the error alone barely grows with distance (it gave 10 km), while the ranking, which the optimizer relies on, degrades from 0.55 below 250 m to 0.31 at 5–10 km. With the rank condition the default is 3 km.
 - *Limits:* both factors are judgement.
 
-✅ **Peak-related censoring is no longer handled through sizing in the code** (v1: "Peak-related censoring is handled through sizing (§5)"). The implemented sizing uses mean occupancy only, so busy sites come out slightly undersized (§5 limits). The decided Erlang sizing adds drivers turned away at full sites back through its inversion (`optimizer_v1.md` §4; not implemented yet). Censoring of the mean target stays documented; no Tobit model.
+✅ **Peak-related censoring is no longer handled through sizing in the code** (v1: "Peak-related censoring is handled through sizing (§5)"). The implemented sizing uses mean occupancy only, so busy sites come out slightly undersized (§5 limits). The Erlang sizing adds drivers turned away at full sites back through its inversion (`optimizer_v1.md` §4; implemented 10 Dec 2026). Censoring of the mean target stays documented; no Tobit model.
 
 ---
 
@@ -223,7 +223,6 @@ The v1 rows stay. New rows:
 
 | Item | Current leaning / default | What decides it |
 |---|---|---|
-| Sizing in the code (§5) | Target-utilization rule | Switch to the Erlang marginal-pair rule (`optimizer_v1.md` §4): needs the hourly profile from the full history data |
 | Cost and revenue values (§9) | Table rechecked 8 Dec 2026; decided 9 Dec 2026: annuity at 4%, no greenhouse-gas quota, DC energy 27 ct, DC demand charge in running costs, no case for DC sites without a nearby grid transformer. Weakest: delivered power, CPO revenue for contract sessions; DC 50 kW and 350 kW build types incomplete (connection level, transformer cost) | CPO roaming fees; economic sensitivity (§8) |
 
 Decided on 9 Dec 2026 and moved out of this table: monotone competition features (§4), target utilization default Standard = 90th percentile (§5), annualization by annuity with r = 4% (§9), AC energy cost 23 ct (§9), sample weights √valid days (§5), low-confidence rank condition (§7), minimum distance to existing stations AC 250 m / DC 1,000 m (§9).

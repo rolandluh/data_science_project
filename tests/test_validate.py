@@ -81,3 +81,33 @@ def test_resolve_groups_covers_all_features_and_fails_on_unknown():
 
 def test_clean_replaces_nan():
     assert V.clean({"a": float("nan"), "b": np.float64(1.5), "c": [np.int64(2)]}) == {"a": None, "b": 1.5, "c": [2]}
+
+
+# --- Erlang calibration (optimizer_v1 §4) ---
+def _flat_profile():
+    w = [1 / 24] * 24
+    return {"day_weights": {"weekday": 5 / 7, "weekend": 2 / 7}, "profiles": {c: {"weekday": w, "weekend": w} for c in ("AC", "DC")}}
+
+
+def test_erlang_calibration_zero_error_when_sites_follow_erlang():
+    import optimize as O
+    import pandas as pd
+    profile = _flat_profile()
+    D = np.array([6.0, 20.0, 45.0])
+    S = O.served_curves(D, np.ones(1), O.hour_slots(profile, "AC"), 6)[:, 0, :]
+    sites = pd.DataFrame({"cls": "AC", "s_full": D, "s_2": S[:, 2], "s_4": S[:, 4], "s_6": S[:, 6]})
+    cal = V.erlang_calibration(sites, profile)
+    assert cal["DC"] is None  # no large DC sites
+    for k in (2, 4, 6):
+        assert cal["AC"][k]["sites"] == 3
+        assert abs(cal["AC"][k]["rel_error_median"]) < 1e-12
+        assert cal["AC"][k]["share_within_10pct"] == 1.0
+    assert cal["AC"][2]["erlang_median"] < cal["AC"][4]["erlang_median"] < cal["AC"][6]["erlang_median"] <= 1
+
+
+def test_erlang_calibration_sign_when_virtual_curve_serves_more():
+    import pandas as pd
+    profile = _flat_profile()
+    sites = pd.DataFrame({"cls": ["DC"], "s_full": [30.0], "s_2": [30.0], "s_4": [30.0], "s_6": [30.0]})
+    cal = V.erlang_calibration(sites, profile)
+    assert cal["DC"][2]["rel_error_median"] < 0  # Erlang serves less than a virtual station that never turns anyone away

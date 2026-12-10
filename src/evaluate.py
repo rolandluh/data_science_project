@@ -30,6 +30,8 @@ from scipy.stats import spearmanr  # noqa: E402
 from sklearn.metrics import roc_auc_score  # noqa: E402
 from sklearn.neighbors import KDTree  # noqa: E402
 
+import extract_profile as XP  # noqa: E402
+import optimize as O  # noqa: E402
 import params as P  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -319,6 +321,89 @@ def write_report(out_dir, model_dir, cv_summary, ns_table, counts, flags, varian
     (out_dir / "metrics.md").write_text("\n".join(md), encoding="utf-8")
 
 
+# ---------------------------------------------------------------------------
+# Backtest of the pick rule (optimizer_v1 §8)
+# ---------------------------------------------------------------------------
+def spaced_picks(order, xy, spacing, k):
+    """First k indices of order that keep at least spacing metres to every earlier pick."""
+    picks = []
+    for i in order:
+        if all(math.hypot(*(xy[i] - xy[j])) >= spacing for j in picks):
+            picks.append(int(i))
+            if len(picks) == k:
+                break
+    return picks
+
+
+def lifetime_profit(occ, cls, profile):
+    """Lifetime profit and investment at the best size, default costs and growth (the optimizer's sizing)."""
+    slots = O.hour_slots(profile, cls)
+    D, _ = O.offered_demand(np.nan_to_num(np.asarray(occ, float)), slots)
+    cands = [{"id": i, "lat": 0.0, "lon": 0.0, "demand": float(d)} for i, d in enumerate(D)]
+    prep = O.prepare_sites(cands, {"cost": O.cost_settings(cls), "slots": slots, "growth": O.default_growth(),
+                                   "maxPoints": P.MAX_POINTS[cls]})
+    return prep["npv"], prep["investment"]
+
+
+def backtest(test, profile, draws=P.BACKTEST_DRAWS, share=P.TOP_SHARE):
+    """Per class: pick the new-site test sites by each ranking (with the class's spacing) until share of them are
+    picked; observed mean occupancy and observed lifetime profit of each pick set.
+
+    Rankings: the model and nearest neighbours by lifetime profit / investment of their predicted occupancy (the
+    optimizer's rule, no budget), the supply gap by its score, random as the mean of draws orders.
+    """
+    out = {}
+    rng = np.random.default_rng(P.SEED)
+    for cls in CLASSES:
+        g = test[test["cls"] == cls].reset_index(drop=True)
+        if g.empty:
+            continue
+        k = max(1, math.ceil(share * len(g)))
+        xy = g[["x", "y_coord"]].to_numpy(float)
+        spacing = P.SPACING_M[cls]
+        observed_npv, _ = lifetime_profit(g["y"], cls, profile)
+
+        def outcome(picks):
+            return {"picks": len(picks), "mean_occupancy": float(g["y"].iloc[picks].mean()),
+                    "mean_lifetime_profit": float(observed_npv[picks].mean()),
+                    "share_profitable": float((observed_npv[picks] > 0).mean())}
+
+        rows = {}
+        for name, col in (("model (pick rule)", P.MAIN_VARIANT), ("nearest neighbours", "knn")):
+            npv, inv = lifetime_profit(g[col], cls, profile)
+            order = np.lexsort((np.arange(len(g)), -(npv / inv)))
+            rows[name] = outcome(spaced_picks(order, xy, spacing, k))
+        gap = g["supply_gap"].fillna(-np.inf).to_numpy()
+        rows["supply gap"] = outcome(spaced_picks(np.lexsort((np.arange(len(g)), -gap)), xy, spacing, k))
+        runs = [outcome(spaced_picks(rng.permutation(len(g)), xy, spacing, k)) for _ in range(draws)]
+        rows[f"random (mean of {draws})"] = {key: float(np.mean([r[key] for r in runs])) for key in runs[0]}
+        rows["all test sites"] = outcome(list(range(len(g))))
+        out[cls] = {"test_sites": int(len(g)), "k": int(k), "spacing_m": spacing, "rows": rows}
+    return out
+
+
+def write_backtest(path, bt):
+    lines = ["# Backtest of the pick rule", "",
+             f"Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC} by `python src/evaluate.py` (optimizer_v1 §8). "
+             "Sites of the new-site test (opened late, never seen by the model) are picked by each ranking until "
+             f"{P.TOP_SHARE:.0%} of the class's test sites are picked, keeping the class's spacing between picks. The model "
+             "and nearest neighbours rank by lifetime profit ÷ investment of their predicted occupancy (the optimizer's "
+             "rule with the default costs and growth, no budget); the supply gap ranks by its score; random is the mean "
+             "of many random orders. Outcomes use what the picked sites really did: their observed occupancy, and the "
+             "lifetime profit the same sizing gives for that observed occupancy.", "",
+             "Limits: the test sites are places operators already chose, so the backtest checks the ranking among "
+             "plausible sites, not the search over all parking lots; observed occupancy is served, not arriving, demand.", ""]
+    for cls, r in bt.items():
+        lines += [f"## {cls}", "", f"{r['test_sites']:,} test sites, {r['k']} picks, spacing {r['spacing_m']:,} m.", "",
+                  "| Ranking | Picks | Observed mean occupancy | Observed lifetime profit per site | Share profitable |",
+                  "|---|---|---|---|---|"]
+        for name, o in r["rows"].items():
+            lines.append(f"| {name} | {o['picks']:.0f} | {o['mean_occupancy']:.1%} ({o['mean_occupancy'] * 24:.1f} h) | "
+                         f"€{o['mean_lifetime_profit']:,.0f} | {o['share_profitable']:.0%} |")
+        lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dir", type=Path, default=P.MODEL_DIR, help="model directory with cv_predictions and newsite")
@@ -348,6 +433,13 @@ def main():
         decile_plot(g[P.MAIN_VARIANT], g["observed"], f"Cross-validation, {c} (repeat 0)", out_dir / f"decile_cv_{c}.png")
         g = test[test["cls"] == c]
         decile_plot(g[P.MAIN_VARIANT], g["y"], f"New-site test, {c}", out_dir / f"decile_newsite_{c}.png")
+
+    bt = backtest(test, XP.load_profile())
+    write_backtest(out_dir / "backtest.md", bt)
+    (out_dir / "backtest.json").write_text(json.dumps(bt, indent=1), encoding="utf-8")
+    for c, r in bt.items():
+        m, rnd = r["rows"]["model (pick rule)"], next(v for k, v in r["rows"].items() if k.startswith("random"))
+        print(f"  backtest {c}: model picks {m['mean_occupancy']:.1%} occupancy vs random {rnd['mean_occupancy']:.1%}")
 
     print(f"Evaluation written to {out_dir} (variants: {', '.join(variants)}; {n_repeats} repeat(s))")
     for c in CLASSES:

@@ -48,6 +48,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 | `save_historic_stations()` | `historie_bw.geojson` | MobiData BW history snapshot |
 | `save_daily_occupancy()` (`src/extract_occupancy.py`) | `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet` | Weekly history parquet: time-weighted occupancy per BW station and day |
 | `save_occupancy_workbook()` (`src/extract_occupancy.py`) | `auslastung_bw.xlsx` | Daily / weekly / weekday / per-station occupancy report |
+| `save_profile_and_sites()` (`src/extract_profile.py`) | `auslastung_stundenprofil_bw.json`, `virtuelle_standorte_bw.parquet` | One pass over the weekly history parquet (~25 min): hourly usage profile per class (weekday / weekend) for the Erlang sizing, and virtual 2/4/6-point curves of large sites (median >= 6 live points) for the Erlang calibration |
 | `save_traffic_counters()` (`src/extract_traffic.py`) | `verkehr_svz_bw.geojson` | Verkehrsmonitoring BW 2024 (`Test_Ergebnisse_2024_Excel.zip`, added by hand) + SVZ station list |
 
 ## Model pipeline (`src/run_pipeline.py`)
@@ -58,10 +59,10 @@ Every tunable value lives in `src/params.py`; each block there names the rerun c
 |---|---|---|
 | `prepare.py` | `sites`, `site_features`, `candidates`, `candidate_features`, `cells`, `cell_features` (.parquet) | Training sites (stations within 50 m, >= 14 valid days, AC/DC parts), public parking candidates with AC/DC context rule, 500 m cells; features from `features.build_features()` (one function for all three) |
 | `analyze.py` | `cv_predictions.parquet`, `newsite.parquet`, `rf_<variant>.joblib`, `model_meta.json` | Random forest, nested 2 km spatial block cross-validation (5 x 5), new-site test (cut 1 Jul 2026), final models. Main variant `monotone_weighted` (competition may only lower a prediction; sample weights sqrt(valid days)) |
-| `evaluate.py` | `docs/results/metrics.md` | Baselines random, supply gap, k-nearest neighbours; Spearman, area under curve (top 20%), lift |
-| `validate.py` | `docs/results/validation.md`, `model/validation.json` | Error vs distance -> low-confidence distance, feed vs register comparison, competition partial dependence, grouped permutation importance |
+| `evaluate.py` | `docs/results/metrics.md`, `docs/results/backtest.md` | Baselines random, supply gap, k-nearest neighbours; Spearman, area under curve (top 20%), lift; backtest of the pick rule on the new-site test |
+| `validate.py` | `docs/results/validation.md`, `docs/results/erlang_calibration.md`, `model/validation.json` | Error vs distance -> low-confidence distance, feed vs register comparison, competition partial dependence, grouped permutation importance, Erlang calibration against virtual k-point curves |
 | `predict.py` | `candidate_predictions.parquet`, `cell_predictions.parquet` | Occupancy at 2 points, operator averaged over the training mix, low-confidence flag |
-| `optimize.py` | `docs/results/economic_sensitivity.md`, `model/sensitivity.json` | Python mirror of `app/js/optimizer.js` (keep both identical; `tests/test_optimize.py` checks); sensitivity of picks to cost values |
+| `optimize.py` | `docs/results/economic_sensitivity.md`, `model/sensitivity.json` | Erlang marginal-pair sizing over the lifetime (net present value, demand growth) and greedy selection; Python mirror of `app/js/optimizer.js` (keep both identical; `tests/test_optimize.py` checks); sensitivity of picks to cost values and growth |
 | `app_data.py` | `data/processed/app/*.json` | Browser files; `APP_DATA_VERSION` must match `DATA_VERSION` in `app/app.js` (contract in `app/README.md`) |
 
 ## Historic data notes
@@ -83,7 +84,7 @@ Every tunable value lives in `src/params.py`; each block there names the rerun c
 
 ## Analysis phase (demand estimation → recommendation → spatial optimization)
 
-Implemented end to end (steps and results: `notes and concepts/implementation_log.md`; open items: `todos.md`). Plan: `docs/analysis_plan.md`. Decision record: `notes and concepts/demand_estimation_v1.md` (reasoning in `Analysis Q&A.md`). Limits: `notes and concepts/demand_limitations_v1.md`. Optimizer (AC/DC rule, sizing, economics, selection): `notes and concepts/optimizer_v1.md` (reasoning for sizing: `sizing_options.md`, `archived/sizing_plan_A.md`; the code still uses the v2 target-utilization rule, see `implementation_log.md`), `optimization_ideas.md`, `optimization_limitations_v1.md`. User inputs: `user_input.md`. Inputs: `docs/model_inputs.md`. Literature: `literature/`.
+Implemented end to end (steps and results: `notes and concepts/implementation_log.md`; open items: `todos.md`). Plan: `docs/analysis_plan.md`. Decision record: `notes and concepts/demand_estimation_v1.md` (reasoning in `Analysis Q&A.md`). Limits: `notes and concepts/demand_limitations_v1.md`. Optimizer (AC/DC rule, sizing, economics, selection): `notes and concepts/optimizer_v1.md` (reasoning for sizing: `sizing_options.md`, `archived/sizing_plan_A.md`; implemented 10 Dec 2026 as Erlang marginal-pair sizing over the lifetime, see `implementation_log.md`), `optimization_ideas.md`, `optimization_limitations_v1.md`. User inputs: `user_input.md`. Inputs: `docs/model_inputs.md`. Literature: `literature/`.
 
 ### Working rules
 

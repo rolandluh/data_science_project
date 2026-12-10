@@ -4,14 +4,14 @@ Arun, Marko, Roland: Topic: tdb
 ## Topic 12: Optimizing the placement of EV charging stations (Baden-Württemberg)
 
 Recommender for new public charging sites. A random forest predicts the usage (occupancy per charging point) of every
-public parking site in Baden-Württemberg, a profit check sizes each site, and a greedy optimizer picks the most
-profitable sites per euro within an AC and a DC budget. Everything is shown in an interactive web map.
+public parking site in Baden-Württemberg, the Erlang loss model sizes each site pair by pair over its lifetime (lifetime
+profit with demand growth), and a greedy optimizer picks the most profitable sites per euro within an AC and a DC budget. Everything is shown in an interactive web map.
 
 ## Project structure
 
 ```
 app/                  Recommender page (static HTML/JS, Leaflet; no build step), see app/README.md
-  js/optimizer.js     Sizing, profit and greedy optimizer (mirrors src/optimize.py)
+  js/optimizer.js     Erlang sizing, lifetime profit and greedy optimizer (mirrors src/optimize.py)
 explorer/             Earlier data explorer map (all input layers)
 data/
   raw/                Downloaded source files (git-ignored)
@@ -24,13 +24,13 @@ notes and concepts/   Decision records (demand_estimation_v1.md, _v2.md), implem
 src/
   params.py           Every tunable value (costs, model, rules), with the command to rerun after a change
   run_pipeline.py     Runs all steps below in order
-  extract*.py         Download and prepare all data (occupancy, traffic)
+  extract*.py         Download and prepare all data (occupancy, hourly usage profile, traffic)
   prepare.py          Site table, candidates, 500 m cells and their features (features.py)
   analyze.py          Random forest: spatial block cross-validation, new-site test, final models
-  evaluate.py         Baselines (random, supply gap, k-nearest neighbours) and metrics
-  validate.py         Diagnostics and the low-confidence distance
+  evaluate.py         Baselines (random, supply gap, k-nearest neighbours), metrics, backtest of the pick rule
+  validate.py         Diagnostics, the low-confidence distance, Erlang calibration
   predict.py          Predictions for all candidates and cells
-  optimize.py         Economic sensitivity check of the optimizer
+  optimize.py         Erlang sizing and optimizer (mirror of the page), sensitivity check
   app_data.py         Browser files for the page
   serve.py            Local web server
 tests/                pytest tests (python -m pytest tests)
@@ -75,8 +75,9 @@ Data source details: `docs/data_*.md` (one file per source) and `docs/data_sourc
 | `model/candidate_predictions.parquet`, `cell_predictions.parquet` | Predicted occupancy at 2 points, low-confidence flag | `predict.py` |
 | `app/*.json` | Browser files (data contract in `app/README.md`) | `app_data.py` |
 
-Results: `docs/results/metrics.md` (model against baselines), `validation.md` (diagnostics),
-`economic_sensitivity.md` (optimizer under low / high cost values).
+Results: `docs/results/metrics.md` (model against baselines), `backtest.md` (pick rule against baselines),
+`validation.md` (diagnostics), `erlang_calibration.md` (sizing model against large sites),
+`economic_sensitivity.md` (optimizer under low / high cost values and growth).
 
 ## How to run
 
@@ -105,8 +106,10 @@ The history download is separate and large (about 20 GB for all weeks in 2026). 
 - Income covers full-time employees only. Sparse cells without a published median take the 5 km or district median.
 - The model learns only from places where operators chose to build, and from the third of stations in the live feed.
   Candidates far from training sites or outside their feature range are flagged as low confidence.
-- Profit rests on assumed costs and prices (decision record v2 §9), not on observed revenue; usage growth over the
-  lifetime is not modelled. The optimizer is greedy, not a proven optimum, and its spacing distances are judgement.
+- Profit rests on assumed costs and prices (decision record v2 §9), not on observed revenue. Demand growth over the
+  lifetime is a scenario (flat 5 % per year by default, or Kreis factors), not a forecast. The Erlang sizing assumes
+  drivers who find every point busy leave and arrivals are random within the hour; the hourly profile is of served,
+  not arriving, usage (optimizer_v1 §9). The optimizer is greedy, not a proven optimum, and its spacing distances are judgement.
 
 ## Different ideas
 

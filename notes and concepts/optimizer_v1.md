@@ -4,7 +4,7 @@ Turns the demand model's predictions into recommended sites: which candidates, A
 
 Status: **design, no code yet.** Nothing here is final until it moves into `docs/analysis_plan.md`.
 
-Implementation (branch `test/v1-v2-implementation-test`, 10 Dec 2026): the AC/DC rule (§3), profit (§5), greedy selection with spacing (§6) and the outputs (§7) are built (`src/optimize.py`, `app/js/optimizer.js`), plus a minimum distance to existing stations. Sizing still uses the target-utilization rule of `demand_estimation_v2.md` §5, not the marginal-pair rule of §4. The cost values in use are the 9 Dec 2026 table in `demand_estimation_v2.md` §9, which replaces the table in §5 here.
+Implementation (branch `test/v1-v2-implementation-test`, 10 Dec 2026): the AC/DC rule (§3), profit (§5), greedy selection with spacing (§6) and the outputs (§7) are built (`src/optimize.py`, `app/js/optimizer.js`), plus a minimum distance to existing stations. Sizing uses the marginal-pair rule of §4 in its lifetime version (since 10 Dec 2026): Erlang loss model with hourly weekday / weekend profiles per class (`src/extract_profile.py`), inversion from the predicted occupancy at 2 points (capped at 95 %, flagged), net present value over the lifetime with demand growth (Kreis factors if available, else a flat 5 % per year, switchable in the page), the size in {2, 4, …, cap} with the highest lifetime profit. Erlang calibration: `docs/results/erlang_calibration.md`; backtest of the picks: `docs/results/backtest.md`. The cost values in use are the 9 Dec 2026 table in `demand_estimation_v2.md` §9, which replaces the table in §5 here.
 
 § = a section of this record. "Demand §" = a section of `demand_estimation_v1.md`, with the changes in v2.
 

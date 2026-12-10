@@ -35,15 +35,10 @@
     "text": "Investment of a site = fixed cost per site + grid contribution × (connection power − free kW) + cost per point × points. Each year the site pays its investment times the annuity factor (lifetime and discount rate) plus running costs. Revenue is the delivered energy times price plus quota, minus the energy cost. The defaults are the cost table of the decision record; sources and open points are listed there. Change a value to test your own offer; Reset restores the defaults.",
     "ref": "Decision record v2 §9"
   },
-  "adv_level": {
-    "title": "Target utilization of a new point",
-    "text": "A point is only added while the site's demand is higher than the target utilization: the share of the day a point is in use. The levels are percentiles of today's occupancy per point of stations with usage data: Comfortable = 75th percentile (more points, more spare capacity), Standard = 90th, Lean = 95th (fewer points, busier). The table shows each target as hours per point per day. A pair of points is dropped again if it does not add profit.",
-    "ref": "Decision record v2 §5"
-  },
   "adv_max_points": {
     "title": "Max points per site",
-    "text": "Caps the sizing rule. Without a cap, a very busy predicted site would get more points than any real site of its kind (default 8 AC, 12 DC). When the cap applies, the pick says so.",
-    "ref": "Decision record v2 §5"
+    "text": "Caps the pair rule. Without a cap, a very busy predicted site would get more points than any real site of its kind (default 8 AC, 12 DC). When another pair would pay but the cap stops it, the pick says so.",
+    "ref": "optimizer_v1 §4"
   },
   "adv_spacing": {
     "title": "Minimum spacing between picks",
@@ -54,6 +49,11 @@
     "title": "Minimum distance to existing stations",
     "text": "A candidate closer than this distance to an existing public station of the same type (from the Bundesnetzagentur register, AC below 50 kW, DC from 50 kW) is not eligible. Without the rule most picks sit right next to existing stations, because the number of residents drives the prediction and nearby stations lower it only a little. Defaults: AC 250 m (about a 3-minute walk), DC 1,000 m (1–2 minutes' drive). The values are judgement, not fitted; 0 switches the rule off.",
     "ref": "src/params.py EXISTING_SPACING_M; sensitivity in docs/results/economic_sensitivity.md"
+  },
+  "adv_growth": {
+    "title": "Demand growth over the lifetime",
+    "text": "A site is sized and ranked by its profit over its whole lifetime, so demand in later years counts. With the switch on, each site's demand grows every year: by its Kreis scenario factor from StandortTOOL when that file is available, otherwise by the rate you set (default 5 % per year: the average occupancy of public charging points in Germany rose from about 12 % in 2025 to about 13 % in December 2026, BDEW). Growth is a scenario, not a forecast. Switch it off to size and rank on today's demand only.",
+    "ref": "optimizer_v1 §4 (lifetime version), §7"
   },
   "adv_lowconf_km": {
     "title": "Low-confidence distance",
@@ -67,8 +67,8 @@
   },
   "optimizer": {
     "title": "How the picks are made",
-    "text": "Per type: candidates closer than the minimum distance to an existing station of the same type are left out. For every other candidate in the area, size the site (points by the target-utilization rule, capped, then drop pairs that add no profit) and compute its annual profit and investment. Candidates with profit of zero or less are never picked. The rest are ranked by profit divided by investment; a candidate is skipped if an earlier pick of the same type is within the spacing distance or if its investment no longer fits the remaining budget. It is a greedy rule, not a proven optimum.",
-    "ref": "Decision record v2 §5, §9"
+    "text": "Per type: candidates closer than the minimum distance to an existing station of the same type are left out. Every other candidate in the area is sized by the pair rule (see the points info) and gets its lifetime profit and investment. Candidates with a lifetime profit of zero or less are never picked. The rest are ranked by lifetime profit divided by investment; a candidate is skipped if an earlier pick of the same type is within the spacing distance or if its investment no longer fits the remaining budget. It is a greedy rule, not a proven optimum.",
+    "ref": "optimizer_v1 §4-§6"
   },
   "model": {
     "title": "Prediction model",
@@ -83,34 +83,40 @@
       "Price, a strong usage driver, is not a model input.",
       "Money figures are estimates from the cost table; several inputs are still to be rechecked (see the warning in the cost panel).",
       "Residents drive the prediction and nearby stations lower it only a little, so without a rule the picks would sit next to existing stations. The minimum distance to existing stations (default AC 250 m, DC 1,000 m) prevents that; its values are judgement. Sites far from stations with usage data are marked low confidence.",
+      "The sizing assumes drivers who find every point busy leave, arrivals are random within each hour, every day of a type looks like the average one, and more points attract no new drivers. Most of these make sizes too small; the measured profile is of served, not arriving, usage. Growth is a scenario.",
       "The optimizer is deliberately simple (greedy, hard spacing). Competition does not change as picks are added."
     ],
     "ref": "demand_limitations_v1.md, optimization_limitations_v1.md, decision record v2"
   },
   "budget_summary": {
     "title": "Budget summary",
-    "text": "Per type: the budget, how much the picks use, the number of picks, their total annual profit, and how many candidates in the area are profitable at all. A remainder is normal: the next-best site no longer fits, and the optimizer then tries cheaper sites further down the ranking. If no candidate is profitable, the cost settings (price, energy cost, investment) leave no room for a site in this area.",
-    "ref": "Decision record v2 §9"
+    "text": "Per type: the budget, how much the picks use, the number of picks, their total lifetime profit and average profit per year, and how many candidates in the area are profitable at all. A remainder is normal: the next-best site no longer fits, and the optimizer then tries cheaper sites further down the ranking. If no candidate is profitable, the cost settings (price, energy cost, investment) leave no room for a site in this area.",
+    "ref": "optimizer_v1 §5-§6"
   },
   "picks": {
     "title": "Recommended sites",
-    "text": "Ranked by annual profit divided by investment within their type. Candidates are public parking sites (OpenStreetMap and MobiData BW). Click a row or a marker for details and Street View. Change the number of points in a row to see the effect; an override skips the profit check.",
-    "ref": "Decision record v2 §9"
+    "text": "Ranked by lifetime profit divided by investment within their type. Candidates are public parking sites (OpenStreetMap and MobiData BW). Click a row or a marker for details and Street View. Change the number of points in a row to see the effect; an override replaces the pair rule.",
+    "ref": "optimizer_v1 §6"
   },
   "hours_per_point": {
     "title": "Hours per point per day",
-    "text": "The model predicts mean occupancy per point (the share of the day a point is in use) at 2 points. Shown as hours: 0.15 → 3.6 h per point per day. After sizing, the hours actually served are spread over the recommended number of points. The list also shows annual profit and payback in years (investment divided by yearly cash flow; a dash means the site never pays back).",
-    "ref": "Decision record v2 §3, §5, §9"
+    "text": "The model predicts mean occupancy per point (the share of the day a point is in use) at 2 points. Shown as hours: 0.15 → 3.6 h per point per day. After sizing, the list shows the hours each recommended point serves in the first year, the lifetime profit, the average profit per year and the payback year.",
+    "ref": "Decision record v2 §3; optimizer_v1 §4"
   },
   "points": {
     "title": "Number of points",
-    "text": "Start from the site demand D (predicted point-hours per day at 2 points). The rule picks the smallest even number of points at which each point is used at most the target utilization, capped at the maximum. Then pairs of points are dropped while the last pair adds no profit. On the map, the yellow badge shows this number; you can override it per pick in the results list.",
-    "ref": "Decision record v2 §5"
+    "items": [
+      "A site gets another pair of points only if the charging sessions that pair rescues from being turned away pay for it over the lifetime, at your costs and prices.",
+      "How many sessions a pair rescues comes from the Erlang loss model (drivers who find every point busy leave), run hour by hour with the measured daily usage profile of the type (weekday and weekend).",
+      "The size with the highest lifetime profit is built now, up to the maximum points. The popup shows each pair's rescued hours, its value and its cost, the year in which the next pair would start to pay (expand), and the size to connect the grid for (year 5).",
+      "On the map, the badge shows the number of points; you can override it per pick in the results list."
+    ],
+    "ref": "optimizer_v1 §4"
   },
   "demand": {
-    "title": "Site demand D and served hours H",
-    "text": "D is the predicted demand in point-hours per day (occupancy × 2 points × 24 h). H is what the site can serve with its points: at most points × 24 h × target utilization. Energy per day = H × delivered power; sales and energy cost follow from it.",
-    "ref": "Decision record v2 §5, §9"
+    "title": "Arriving demand and served hours",
+    "text": "The model predicts how busy a 2-point site would be (served hours). A full 2-point site turns drivers away, so the arriving demand is backed out from that prediction with the Erlang loss model and the daily profile; it is at least the predicted hours. Served hours = what the recommended points serve of the arriving demand; the rest is turned away. Energy per day = served hours × delivered power. A prediction of 95 % or more is capped and marked as near the ceiling.",
+    "ref": "optimizer_v1 §4"
   },
   "site_cost": {
     "title": "Investment",
@@ -158,18 +164,28 @@
     "ref": "explorer/js/streetview.js"
   },
   "demand_years": {
-    "title": "Site demand by year",
-    "text": "Today is the model's prediction; it alone decides the picks and the points. Later years multiply it by the site's Kreis factor, capped at today's highest occupancy. They are scenarios, not forecasts, and never change the picks.",
-    "ref": "Decision record v2 §9"
+    "title": "Demand over the lifetime",
+    "text": "Arriving demand in the first year, in 2030 and in the last year of the lifetime, and the hours per point the recommended points serve. With demand growth switched on, demand grows by the site's Kreis factor or by the rate per year; the sizing and the ranking use all years. A scenario, not a forecast.",
+    "ref": "optimizer_v1 §4, §7"
   },
   "near_profitable": {
     "title": "Close to profitable, not proposed",
     "items": [
       "For every municipality in the area that got no pick of this type, the page shows its best candidate.",
-      "Either the site is profitable but was not picked, because the spacing rule or the budget left no room for it, or it is unprofitable: then you see the hours per point per day it would need to break even next to the predicted hours.",
-      "Only the closest ten are listed (dashed markers with a question mark on the map). They are information only; the optimizer never picks a site with a profit of zero or less.",
+      "Either the site is profitable but was not picked, because the spacing rule or the budget left no room for it, or it is unprofitable over its lifetime: then you see about how many hours per point per day it would need in the first year to break even, next to the predicted hours.",
+      "Only the closest ten are listed (dashed markers with a question mark on the map). They are information only; the optimizer never picks a site with a lifetime profit of zero or less.",
       "A few percent short means small changes to the cost settings (Detailed budget mode), for example the price or the delivered power, would make the site profitable."
     ],
     "ref": "decision record v2 §9 (profit per candidate)"
+  },
+  "pairs": {
+    "title": "Why this number of points",
+    "text": "One row per pair of points. Rescued hours = how many more point-hours a day the site serves with this pair than without it, in the first and the last year of its lifetime. Value = the margin of those hours over the lifetime, discounted; cost = the pair's investment (for the first pair: the whole site) plus its discounted running costs. A pair is built when its value covers its cost; the first row that does not pay is shown too.",
+    "ref": "optimizer_v1 §4"
+  },
+  "lifetime_profit": {
+    "title": "Lifetime profit",
+    "text": "Margin of the served hours in every year of the lifetime (sales minus energy cost), minus running costs, discounted at the discount rate, minus the investment. Positive means the site pays for itself including the return on capital. The average per year spreads it over the lifetime like a loan (annuity). Payback = the first year in which the summed cash flow covers the investment (not discounted).",
+    "ref": "optimizer_v1 §4-§5"
   }
 }

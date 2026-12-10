@@ -1,19 +1,27 @@
-"""v2 sizing, profit check, greedy optimizer and economic sensitivity check (decision record v2 §5, §8, §9).
+"""Erlang marginal-pair sizing, lifetime profit, greedy optimizer and economic sensitivity (optimizer_v1 §4-§6, §8).
 
 Usage: python src/optimize.py    ->  docs/results/economic_sensitivity.md, data/processed/model/sensitivity.json
 
-The functions mirror app/js/optimizer.js line by line (the page runs the JavaScript version); tests/test_optimize.py
-runs both on the same example and checks they agree. Change one, change both.
+Sizing (optimizer_v1 §4):
+1. The prediction p is the occupancy per point of a 2-point site: it served p x 2 x 24 point-hours per day.
+2. Hourly profile per class and day type (src/extract_profile.py): offered load in an hour = D x w_h (Erlangs), with D
+   the offered demand in point-hours of an average day.
+3. Erlang loss model: arrivals that find all n points busy leave. Served point-hours per day at n points
+   S_n(D) = 5/7 sum over weekday hours + 2/7 sum over weekend hours of A_h (1 - B(n, A_h)).
+4. Inversion: D solves S_2(D) = p x 48 (done once in the pipeline, offered_demand). p >= params.SATURATION_SHARE is
+   capped there and flagged ("near the ceiling").
+5. Lifetime version (option B, decided 10 Dec 2026): demand in year t is D x g_t (growth_path: Kreis scenario factors
+   when data/raw/standorttool_kreise.csv exists, otherwise params.GROWTH_PER_YEAR; off = 1). Lifetime profit
+   NPV(n) = sum_t (365 m S_n(D g_t) - n O_p) / (1 + r)^t - I(n), with m = delivered kW x (price + quota - energy cost).
+   The size to build now is the n in {2, 4, ..., cap} with the highest NPV; a site is recommended only if NPV > 0.
 
-Sensitivity check (v2 §8): the whole of Baden-Wuerttemberg with the placeholder budgets, every uncertain cost value
-at its low and high end (params.SENSITIVITY) and the three target-utilization levels, one at a time. Reported per
-class: picks, overlap with the default picks, candidates that flip between profitable and unprofitable, mean size,
-total profit, and the break-even occupancy of a 2-point site. Also the competition check's last part: how far the
-picks are from the nearest existing station.
+Selection (optimizer_v1 §6): per class, rank by NPV / investment, skip candidates within the spacing of an earlier pick,
+stop when the budget is used. Candidates closer than params.EXISTING_SPACING_M to an existing station of their class are
+not eligible (removed before the optimizer runs, here and in the page).
 
-Existing-station spacing (params.EXISTING_SPACING_M): candidates closer than the class's distance to an existing register
-station of the same class are not eligible; they are removed before the optimizer runs, here and in the page
-(app/app.js). The sensitivity table also shows the rule switched off and set to the spacing between picks.
+The page runs the same algorithm in app/js/optimizer.js (one candidate at a time, with a cache). This module is
+vectorized over candidates; tests/test_optimize.py runs both on the same cases and checks they agree. Change one,
+change both.
 """
 import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
 import copy
@@ -29,13 +37,16 @@ import params as P
 
 REFERENCE_POINTS = 2
 M_PER_DEG_LAT = 110540
+BASE_YEAR = 2026  # year of the prediction; t = 1 is the first year of operation (2027)
+STANDORTTOOL_CSV = P.RAW / "standorttool_kreise.csv"
+CHUNK = 20_000  # candidates per chunk in served_curves (bounds memory)
 
 
 def m_per_deg_lon(lat):
-    return 111320 * math.cos(lat * math.pi / 180)
+    return 111320 * math.cos(math.radians(lat))
 
 
-LON_SCALE = m_per_deg_lon(50)  # see app/js/optimizer.js: buckets never narrower than the spacing in BW
+LON_SCALE = m_per_deg_lon(50)  # bucket scale for the spacing check (as in app/js/optimizer.js)
 
 
 def distance_m(lat1, lon1, lat2, lon2):
@@ -49,7 +60,7 @@ def annuity_factor(rate, years):
 
 
 # ---------------------------------------------------------------------------
-# Settings from params.py (the app gets the same values through defaults.json)
+# Settings from params.py (the app gets the same values through defaults.json and sizing.json)
 # ---------------------------------------------------------------------------
 def cost_settings(cls):
     b = P.BUILD_TYPES[cls]
@@ -59,108 +70,288 @@ def cost_settings(cls):
             "price": P.PRICE_EUR_PER_KWH[cls], "energy": P.ENERGY_EUR_PER_KWH[cls], "quota": P.QUOTA_EUR_PER_KWH[cls]}
 
 
-def target_utilization(meta, level=P.DEFAULT_LEVEL):
-    """u_target per class = percentile of today's site occupancy (v2 §5), from model_meta.json."""
-    q = str(P.TARGET_LEVELS[level])
-    return {c: meta["occupancy_percentiles"][c][q] for c in ("AC", "DC")}
+def hour_slots(profile, cls):
+    """48 hour slots of a class (24 weekday, 24 weekend): profile values w and day weights."""
+    p = profile["profiles"][cls]
+    w = np.array(p["weekday"] + p["weekend"], float)
+    weight = np.repeat([profile["day_weights"]["weekday"], profile["day_weights"]["weekend"]], 24)
+    return {"w": w, "weight": weight}
+
+
+def supply_trend():
+    """Charging points in BW today and points added per year (mean of params.SUPPLY_TREND_YEARS), from the register."""
+    register = json.load(open(F._require(P.PROCESSED / "ladesaeulen.json"), encoding="utf-8"))
+    frame = pd.DataFrame(register["rows"], columns=register["columns"])
+    year = pd.to_datetime(frame["Inbetriebnahmedatum"], format="%d.%m.%Y", errors="coerce").dt.year
+    points = pd.to_numeric(frame["Anzahl Ladepunkte"], errors="coerce").fillna(0)
+    per_year = points.groupby(year).sum()
+    return {"points_today": int(points.sum()), "added_per_year": int(round(per_year.reindex(P.SUPPLY_TREND_YEARS).mean())),
+            "trend_years": P.SUPPLY_TREND_YEARS}
+
+
+def kreis_factors(kreis_ags=None):
+    """Scenario factor per Kreis AGS and year: (StandortTOOL public demand year Y / 2026) / (BW points year Y / 2026).
+
+    None when data/raw/standorttool_kreise.csv (added by hand) is missing. kreis_ags: AGS that must all be present.
+    """
+    if not STANDORTTOOL_CSV.exists():
+        return None
+    st = pd.read_csv(STANDORTTOOL_CSV, sep=None, engine="python", dtype={"ags": str})
+    st["ags"] = st["ags"].str.zfill(5)
+    missing = set(kreis_ags if kreis_ags is not None else []) - set(st["ags"])
+    if missing:
+        raise ValueError(f"{STANDORTTOOL_CSV} lacks {len(missing)} BW Kreise, e.g. {sorted(missing)[:3]}")
+    supply = supply_trend()
+    growth = {y: (supply["points_today"] + supply["added_per_year"] * (y - BASE_YEAR)) / supply["points_today"]
+              for y in P.SCENARIO_YEARS}
+    return {r.ags: {str(y): round(float(getattr(r, f"demand_{y}") / r.demand_2026 / growth[y]), 3) for y in P.SCENARIO_YEARS}
+            for r in st.itertuples(index=False)}
+
+
+def default_growth(factors=None):
+    """Growth settings of the default run: on, flat rate, Kreis factors when available."""
+    return {"on": P.GROWTH_ON, "rate": P.GROWTH_PER_YEAR, "factors": factors}
 
 
 # ---------------------------------------------------------------------------
-# Same algorithm as app/js/optimizer.js
+# Erlang loss model, inversion, growth
 # ---------------------------------------------------------------------------
-def economics(occ2, n, c, u):
-    demand = occ2 * REFERENCE_POINTS * 24
-    served = min(demand, n * 24 * u)
-    kwh_per_day = served * c["delivered_kw"]
-    sales = kwh_per_day * (c["price"] + c["quota"]) * 365
-    energy_cost = kwh_per_day * c["energy"] * 365
-    margin = sales - energy_cost
-    investment = c["site_eur"] + c["grid_eur_per_kw"] * max(0, n * c["kw_per_point"] - c["grid_free_kw"]) + c["point_eur"] * n
-    running = c["running_eur"] * n
-    annual_cost = investment * annuity_factor(c["rate"], c["lifetime"]) + running
-    profit = margin - annual_cost
-    cashflow = margin - running
-    return {"n": n, "demand": demand, "served": served, "hoursPerPoint": served / n, "kwhPerDay": kwh_per_day,
-            "sales": sales, "energyCost": energy_cost, "margin": margin, "investment": investment, "running": running,
-            "annualCost": annual_cost, "profit": profit, "payback": investment / cashflow if cashflow > 0 else None}
+def erlang_served(A, n_top):
+    """Served Erlangs A (1 - B(n, A)) for n = 0..n_top; A any shape, result shape A.shape + (n_top + 1,)."""
+    A = np.asarray(A, float)
+    out = np.zeros(A.shape + (n_top + 1,))
+    B = np.ones_like(A)
+    for k in range(1, n_top + 1):
+        B = A * B / (k + A * B)
+        out[..., k] = A * (1 - B)
+    return out
 
 
-def size_site(occ2, c, u, max_points, override=None):
-    if override:
-        return {**economics(occ2, override, c, u), "rule": None, "capped": False, "dropped": 0, "override": True}
-    demand = occ2 * REFERENCE_POINTS * 24
-    rule = max(2, 2 * math.ceil(demand / (2 * 24 * u)))
-    capped = rule > max_points
-    n = max(2, min(rule, max_points))
-    best = economics(occ2, n, c, u)
-    dropped = 0
-    while n > 2:
-        smaller = economics(occ2, n - 2, c, u)
-        if best["profit"] > smaller["profit"]:
+def served_curves(D, g, slots, n_top):
+    """Served point-hours per average day, shape (N, L, n_top + 1): candidate, year, points.
+
+    D: offered point-hours per day today, shape (N,). g: growth factors, shape (L,) or (N, L).
+    """
+    D = np.atleast_1d(np.asarray(D, float))
+    g = np.broadcast_to(np.asarray(g, float), (len(D), np.shape(g)[-1]))
+    w, weight = slots["w"], slots["weight"]
+    out = np.zeros((len(D), g.shape[1], n_top + 1))
+    for i in range(0, len(D), CHUNK):
+        A = D[i:i + CHUNK, None, None] * g[i:i + CHUNK, :, None] * w[None, None, :]
+        B = np.ones_like(A)
+        for k in range(1, n_top + 1):
+            B = A * B / (k + A * B)
+            out[i:i + CHUNK, :, k] = (A * (1 - B)) @ weight
+    return out
+
+
+def offered_demand(occ, slots):
+    """Offered point-hours per day D with S_2(D) = occ x 48, and the 'near the ceiling' flag (occ >= SATURATION_SHARE)."""
+    occ = np.atleast_1d(np.asarray(occ, float))
+    sat = occ >= P.SATURATION_SHARE
+    target = np.clip(occ, 0, P.SATURATION_SHARE) * REFERENCE_POINTS * 24
+
+    def s2(d):
+        return served_curves(d, np.ones(1), slots, REFERENCE_POINTS)[:, 0, REFERENCE_POINTS]
+
+    lo, hi = target.copy(), target * 2 + 1
+    while True:
+        short = s2(hi) < target
+        if not short.any():
             break
-        n -= 2
-        best = smaller
-        dropped += 1
-    return {**best, "rule": rule, "capped": capped, "dropped": dropped, "override": False}
+        hi[short] *= 2
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        below = s2(mid) < target
+        lo, hi = np.where(below, mid, lo), np.where(below, hi, mid)
+    return np.where(target > 0, (lo + hi) / 2, 0.0), sat
 
 
-def optimize(cands, s):
-    """cands: list of dicts {id, lat, lon, occ}; s: {cost, u, maxPoints, spacing, budget, overrides}."""
+def growth_path(years, growth, kreis=None):
+    """Demand factor g_t for t = 1..years (t = 1 is BASE_YEAR + 1).
+
+    growth: {on, rate, factors}; factors = {kreis: {"2030": f, "2035": f}} or None. With factors the candidate's Kreis
+    factor is interpolated linearly between BASE_YEAR (1.0) and the scenario years and held after the last one;
+    otherwise (1 + rate)^t. Off: 1.
+    """
+    t = np.arange(1, years + 1)
+    if not growth["on"]:
+        return np.ones(years)
+    factors = (growth.get("factors") or {}).get(kreis)
+    if factors:
+        xs = [BASE_YEAR] + sorted(int(y) for y in factors)
+        fs = [1.0] + [factors[str(y)] for y in xs[1:]]
+        return np.interp(BASE_YEAR + t, xs, fs)
+    return (1 + growth["rate"]) ** t
+
+
+# ---------------------------------------------------------------------------
+# Economics per size (same algorithm as app/js/optimizer.js)
+# ---------------------------------------------------------------------------
+def lifetime_years(c):
+    return max(1, int(round(c["lifetime"])))
+
+
+def investment(n, c):
+    n = np.asarray(n, float)
+    return c["site_eur"] + c["grid_eur_per_kw"] * np.maximum(0, n * c["kw_per_point"] - c["grid_free_kw"]) + c["point_eur"] * n
+
+
+def margin_per_hour(c):
+    return c["delivered_kw"] * (c["price"] + c["quota"] - c["energy"])
+
+
+def discount(c):
+    return (1 + c["rate"]) ** -np.arange(1, lifetime_years(c) + 1)
+
+
+def sizes(max_points):
+    """Sizes the rule may choose: pairs up to the cap (the cap itself when it is below 2)."""
+    return list(range(2, max_points + 1, 2)) if max_points >= 2 else [max(1, int(max_points))]
+
+
+def ns_cap(max_points):
+    return sizes(max_points)[-1]
+
+
+def npv_table(S, c, ns):
+    """Lifetime profit per candidate and size: S (N, L, n_top + 1) -> (N, len(ns))."""
+    disc, m = discount(c), margin_per_hour(c)
+    ns = np.asarray(ns)
+    value = 365 * m * np.einsum("nlk,l->nk", S[:, :, ns], disc)
+    return value - ns * c["running_eur"] * disc.sum() - investment(ns, c)
+
+
+def site_detail(S, demand, sat, c, max_points, n, override):
+    """All outputs of one candidate at n points. S: (L, n_top + 1) served point-hours, demand: offered today x g_1."""
+    L, disc, m, a = lifetime_years(c), discount(c), margin_per_hour(c), annuity_factor(c["rate"], lifetime_years(c))
+    inv = float(investment(n, c))
+    cash = 365 * m * S[:, n] - n * c["running_eur"]
+    npv = float(cash @ disc - inv)
+    served = float(S[0, n])
+    kwh = served * c["delivered_kw"]
+    cum = np.cumsum(cash)
+    hit = np.nonzero(cum >= inv)[0]
+    payback = None
+    if len(hit) and cash[hit[0]] > 0:
+        t = int(hit[0])
+        payback = t + (inv - (cum[t - 1] if t else 0)) / cash[t]
+    expansion = None
+    if n + 2 <= max_points and n + 2 < S.shape[1]:
+        need = float(investment(n + 2, c) - inv) * a + 2 * c["running_eur"]
+        pays = np.nonzero(365 * m * (S[:, n + 2] - S[:, n]) >= need)[0]
+        expansion = int(pays[0]) + 1 if len(pays) else None
+    # Cap reached: the rule would add the next pair if the cap allowed it
+    capped = (not override and n == ns_cap(max_points) and n + 2 < S.shape[1]
+              and float((365 * m * S[:, n + 2] - (n + 2) * c["running_eur"]) @ disc - investment(n + 2, c)) > npv)
+    grid_year = min(4, L - 1)  # year 5 (or the last year of a shorter lifetime)
+    ns = sizes(max_points)
+    annual = [365 * m * S[grid_year, k] - k * c["running_eur"] - float(investment(k, c)) * a for k in ns]
+    pairs = []
+    for k in range(2, min(S.shape[1] - 1, max(n, min(n + 2, max_points))) + 1, 2):  # up to the next pair, within the cap
+        rescued = S[:, k] - S[:, k - 2]
+        cost = float(investment(k, c) - (investment(k - 2, c) if k > 2 else 0)) + 2 * c["running_eur"] * disc.sum()
+        value = float(365 * m * rescued @ disc)
+        pairs.append({"k": k, "rescued1": float(rescued[0]), "rescuedL": float(rescued[-1]), "value": value,
+                      "cost": cost, "pays": value >= cost})
+    return {
+        "n": int(n), "npv": npv, "profit": npv * a, "investment": inv, "ratio": npv / inv if inv > 0 else 0.0,
+        "demand": float(demand), "served": served, "hoursPerPoint": served / n, "turnAway": 1 - served / demand if demand > 0 else 0.0,
+        "kwhPerDay": kwh, "sales": kwh * (c["price"] + c["quota"]) * 365, "energyCost": kwh * c["energy"] * 365,
+        "margin": 365 * m * served, "running": n * c["running_eur"], "annualCost": inv * a + n * c["running_eur"],
+        "capped": capped, "payback": payback, "expansionYear": expansion, "gridPoints": int(ns[int(np.argmax(annual))]), "pairs": pairs,
+        "sat": bool(sat), "override": bool(override), "years": L,
+    }
+
+
+def prepare_sites(cands, s):
+    """Served curves, best size and lifetime profit of every candidate (vectorized).
+
+    cands: list of {id, lat, lon, demand, sat (optional), kreis (optional)}.
+    s: {cost, slots, growth, maxPoints, spacing, budget, overrides ({id: points}, optional)}.
+    """
+    c, overrides = s["cost"], s.get("overrides") or {}
+    L = lifetime_years(c)
+    n_top = max([s["maxPoints"], *[overrides.get(x["id"], 0) for x in cands]]) + 2
+    D = np.array([x["demand"] for x in cands], float)
+    if s["growth"]["on"] and s["growth"].get("factors"):
+        g = np.array([growth_path(L, s["growth"], x.get("kreis")) for x in cands]) if cands else np.ones((0, L))
+    else:
+        g = growth_path(L, s["growth"])
+    S = served_curves(D, g, s["slots"], n_top) if cands else np.zeros((0, L, n_top + 1))
+    ns = sizes(s["maxPoints"])
+    table = npv_table(S, c, ns) if cands else np.zeros((0, len(ns)))
+    n = np.array(ns)[np.argmax(table, axis=1)] if cands else np.zeros(0, int)
+    for i, x in enumerate(cands):
+        if overrides.get(x["id"]):
+            n[i] = overrides[x["id"]]
+    disc, m = discount(c), margin_per_hour(c)
+    served = S[np.arange(len(cands)), :, n] if cands else np.zeros((0, L))
+    npv = 365 * m * served @ disc - n * c["running_eur"] * disc.sum() - investment(n, c)
+    g1 = g[:, 0] if g.ndim == 2 else np.full(len(cands), g[0])
+    return {"S": S, "n": n, "npv": npv, "investment": investment(n, c), "demand": D * g1}
+
+
+def site_of(prep, i, cand, s):
+    """Full output dict of candidate i of prepare_sites."""
     overrides = s.get("overrides") or {}
+    return site_detail(prep["S"][i], prep["demand"][i], cand.get("sat", False), s["cost"], s["maxPoints"],
+                       int(prep["n"][i]), bool(overrides.get(cand["id"])))
+
+
+def optimize(cands, s, prep=None):
+    """Greedy selection for one class; returns the result dict of the page (picks carry site_detail outputs)."""
+    prep = prep or prepare_sites(cands, s)
     result = {"budget": s["budget"], "used": 0, "picks": [], "inArea": len(cands), "profitable": 0,
               "skippedSpacing": 0, "skippedBudget": 0}
-    scored = []
-    for cand in cands:
-        site = size_site(cand["occ"], s["cost"], s["u"], s["maxPoints"], overrides.get(cand["id"]))
-        if site["profit"] > 0:
-            scored.append((cand, site, site["profit"] / site["investment"]))
-    result["profitable"] = len(scored)
-    if not (s["budget"] > 0) or not scored:
+    good = np.nonzero(prep["npv"] > 0)[0]
+    result["profitable"] = len(good)
+    if not (s["budget"] > 0) or not len(good):
         return result
-    scored.sort(key=lambda x: (-x[2], x[0]["id"]))
-    cheapest = min(x[1]["investment"] for x in scored)
+    ratio = prep["npv"][good] / prep["investment"][good]
+    ids = np.array([cands[i]["id"] for i in good])
+    order = good[np.lexsort((ids, -ratio))]
+    cheapest = float(prep["investment"][good].min())
     cell = max(s["spacing"], 1)
-    grid = {}
-    remaining = s["budget"]
-    for cand, site, ratio in scored:
+    grid, remaining = {}, s["budget"]
+    for i in order:
+        cand = cands[i]
         if remaining < cheapest:
             break
         gx = math.floor(cand["lon"] * LON_SCALE / cell)
         gy = math.floor(cand["lat"] * M_PER_DEG_LAT / cell)
-        too_close = False
-        if s["spacing"] > 0:
-            for dx in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    if any(distance_m(cand["lat"], cand["lon"], p["lat"], p["lon"]) < s["spacing"] for p in grid.get((gx + dx, gy + dy), [])):
-                        too_close = True
-                        break
-                if too_close:
-                    break
-        if too_close:
+        if s["spacing"] > 0 and any(distance_m(cand["lat"], cand["lon"], p["lat"], p["lon"]) < s["spacing"]
+                                    for dx in (-1, 0, 1) for dy in (-1, 0, 1) for p in grid.get((gx + dx, gy + dy), [])):
             result["skippedSpacing"] += 1
             continue
-        if site["investment"] > remaining:
+        inv = float(prep["investment"][i])
+        if inv > remaining:
             result["skippedBudget"] += 1
             continue
-        remaining -= site["investment"]
-        result["picks"].append({**site, "id": cand["id"], "lat": cand["lat"], "lon": cand["lon"], "occ": cand["occ"], "ratio": ratio})
+        remaining -= inv
+        result["picks"].append({**site_of(prep, i, cand, s), "id": cand["id"], "lat": cand["lat"], "lon": cand["lon"]})
         grid.setdefault((gx, gy), []).append(cand)
     result["used"] = s["budget"] - remaining
     return result
 
 
-def break_even_occupancy(c, u, n=2):
-    """Occupancy per point at which an n-point site breaks even (served hours below the target cap)."""
-    margin_per_hour = c["delivered_kw"] * (c["price"] + c["quota"] - c["energy"])
-    if margin_per_hour <= 0:
+def break_even_occupancy(c, slots, growth, n=REFERENCE_POINTS):
+    """Predicted occupancy at 2 points at which an n-point site has a lifetime profit of 0 (None if never)."""
+    def npv(occ):
+        D, _ = offered_demand([occ], slots)
+        return float(npv_table(served_curves(D, growth_path(lifetime_years(c), growth), slots, n), c, [n])[0, 0])
+
+    if npv(P.SATURATION_SHARE) <= 0:
         return None
-    investment = economics(0.0, n, c, u)["investment"]
-    hours = (investment * annuity_factor(c["rate"], c["lifetime"]) + c["running_eur"] * n) / (margin_per_hour * 365)
-    return hours / (n * 24)
+    lo, hi = 0.0, P.SATURATION_SHARE
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if npv(mid) < 0 else (lo, mid)
+    return (lo + hi) / 2
 
 
 # ---------------------------------------------------------------------------
-# Economic sensitivity (v2 §8)
+# Economic sensitivity (optimizer_v1 §8)
 # ---------------------------------------------------------------------------
 def apply_variant(costs, name, value):
     """Copy of the per-class cost settings with one uncertain value changed (names as in params.SENSITIVITY)."""
@@ -178,39 +369,45 @@ def apply_variant(costs, name, value):
 
 
 def load_inputs():
-    cand = pd.read_parquet(F._require(P.MODEL_DIR / "candidates.parquet"), columns=["cand_id", "lat", "lon", "cls"])
+    cand = pd.read_parquet(F._require(P.MODEL_DIR / "candidates.parquet"), columns=["cand_id", "lat", "lon", "cls", "kreis"])
     pred = pd.read_parquet(F._require(P.MODEL_DIR / "candidate_predictions.parquet"))
-    feats = pd.read_parquet(P.MODEL_DIR / "candidate_features.parquet", columns=["cand_id", "dist_station_m"])
-    meta = json.loads(F._require(P.MODEL_DIR / "model_meta.json").read_text(encoding="utf-8"))
-    df = cand.merge(pred[["cand_id", "occ"]], on="cand_id").merge(feats, on="cand_id")
+    df = cand.merge(pred[["cand_id", "occ"]], on="cand_id")
     if len(df) != len(cand):
         raise ValueError("candidate_predictions.parquet does not cover every candidate; rerun python src/predict.py")
+    import extract_profile as XP  # noqa: PLC0415 (only this step needs the profile file)
+    profile = XP.load_profile()
+    slots = {c: hour_slots(profile, c) for c in ("AC", "DC")}
+    df["demand"], df["sat"] = 0.0, False
+    for cls in ("AC", "DC"):
+        mask = (df["cls"] == cls).to_numpy()
+        df.loc[mask, "demand"], df.loc[mask, "sat"] = offered_demand(df.loc[mask, "occ"].to_numpy(), slots[cls])
     df["existing_m"] = F.same_class_station_m(df["lat"], df["lon"], df["cls"] == "DC")
-    return df, meta
+    return df, slots, kreis_factors(df["kreis"].unique())
 
 
-def run_all(df, costs, u, budgets=P.BUDGET_PLACEHOLDER_EUR, existing=P.EXISTING_SPACING_M):
+def run_all(df, costs, slots, growth, budgets=P.BUDGET_PLACEHOLDER_EUR, existing=P.EXISTING_SPACING_M):
     """Optimizer per class over the eligible candidates (at least existing[cls] m from a same-class existing station)."""
     out = {}
     for cls in ("AC", "DC"):
         sub = df[(df["cls"] == cls) & (df["existing_m"] >= existing[cls])]
-        cands = [{"id": int(i), "lat": float(a), "lon": float(b), "occ": float(o)}
-                 for i, a, b, o in zip(sub["cand_id"], sub["lat"], sub["lon"], sub["occ"])]
-        out[cls] = optimize(cands, {"cost": costs[cls], "u": u[cls], "maxPoints": P.MAX_POINTS[cls],
-                                    "spacing": P.SPACING_M[cls], "budget": budgets[cls]})
-        out[cls]["profitable_ids"] = {int(i) for i, o in zip(sub["cand_id"], sub["occ"])
-                                      if size_site(float(o), costs[cls], u[cls], P.MAX_POINTS[cls])["profit"] > 0}
+        cands = [{"id": int(i), "lat": float(a), "lon": float(b), "demand": float(d), "sat": bool(t), "kreis": k}
+                 for i, a, b, d, t, k in zip(sub["cand_id"], sub["lat"], sub["lon"], sub["demand"], sub["sat"], sub["kreis"])]
+        s = {"cost": costs[cls], "slots": slots[cls], "growth": growth, "maxPoints": P.MAX_POINTS[cls],
+             "spacing": P.SPACING_M[cls], "budget": budgets[cls]}
+        prep = prepare_sites(cands, s)
+        out[cls] = optimize(cands, s, prep)
+        out[cls]["profitable_ids"] = {cands[i]["id"] for i in np.nonzero(prep["npv"] > 0)[0]}
     return out
 
 
-def summarize(res, base, costs, u):
+def summarize(res, base, costs, slots, growth):
     rows = {}
     for cls in ("AC", "DC"):
         picks = res[cls]["picks"]
         ids = {p["id"] for p in picks}
         base_ids = {p["id"] for p in base[cls]["picks"]}
         prof, base_prof = res[cls]["profitable_ids"], base[cls]["profitable_ids"]
-        be = break_even_occupancy(costs[cls], u[cls])
+        be = break_even_occupancy(costs[cls], slots[cls], growth)
         rows[cls] = {
             "picks": len(picks),
             "overlap_with_default": round(len(ids & base_ids) / len(base_ids), 3) if base_ids else None,
@@ -218,30 +415,32 @@ def summarize(res, base, costs, u):
             "became_unprofitable": len(base_prof - prof),
             "became_profitable": len(prof - base_prof),
             "mean_points": round(float(np.mean([p["n"] for p in picks])), 2) if picks else None,
-            "total_profit_eur": round(sum(p["profit"] for p in picks)),
+            "share_above_2_points": round(float(np.mean([p["n"] > 2 for p in picks])), 3) if picks else None,
+            "total_lifetime_profit_eur": round(sum(p["npv"] for p in picks)),
+            "total_profit_per_year_eur": round(sum(p["profit"] for p in picks)),
             "budget_used_eur": round(res[cls]["used"]),
             "break_even_occupancy_2pt": round(be, 4) if be is not None else None,
         }
     return rows
 
 
-def sensitivity(df, meta):
+def sensitivity(df, slots, factors):
     base_costs = {c: cost_settings(c) for c in ("AC", "DC")}
-    u0 = target_utilization(meta)
-    base = run_all(df, base_costs, u0)
-    table = {"default": summarize(base, base, base_costs, u0)}
+    g0 = default_growth(factors)
+    base = run_all(df, base_costs, slots, g0)
+    table = {"default": summarize(base, base, base_costs, slots, g0)}
     for name, (low, high) in P.SENSITIVITY.items():
         for label, value in (("low", low), ("high", high)):
             costs = apply_variant(base_costs, name, value)
-            table[f"{name} {label} ({value})"] = summarize(run_all(df, costs, u0), base, costs, u0)
-    for level in P.TARGET_LEVELS:
-        if level != P.DEFAULT_LEVEL:
-            u = target_utilization(meta, level)
-            table[f"target level {level}"] = summarize(run_all(df, base_costs, u), base, base_costs, u)
+            table[f"{name} {label} ({value})"] = summarize(run_all(df, costs, slots, g0), base, costs, slots, g0)
+    for label, growth in (("demand growth off (today's demand every year)", {**g0, "on": False}),
+                          *[(f"growth {r:.0%} per year (no Kreis factors)", {"on": True, "rate": r, "factors": None})
+                            for r in P.SENSITIVITY_GROWTH]):
+        table[label] = summarize(run_all(df, base_costs, slots, growth), base, base_costs, slots, growth)
     for label, existing in (("existing-station spacing off (0 m)", {"AC": 0, "DC": 0}),
                             (f"existing-station spacing = pick spacing ({P.SPACING_M['AC']} / {P.SPACING_M['DC']} m)", P.SPACING_M)):
-        table[label] = summarize(run_all(df, base_costs, u0, existing=existing), base, base_costs, u0)
-    return base, table, u0
+        table[label] = summarize(run_all(df, base_costs, slots, g0, existing=existing), base, base_costs, slots, g0)
+    return base, table, g0
 
 
 def station_distance(df, base):
@@ -257,32 +456,40 @@ def station_distance(df, base):
     return out
 
 
-def write_report(table, distances, u0, meta):
+def _pct(v):
+    return "–" if v is None else f"{v:.0%}"
+
+
+def write_report(table, distances, g0):
     P.RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    payload = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "target_utilization": u0,
+    growth_text = ("Kreis scenario factors (StandortTOOL)" if g0["factors"] else f"{g0['rate']:.0%} per year") if g0["on"] else "off"
+    payload = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "growth": growth_text,
                "budgets_eur": P.BUDGET_PLACEHOLDER_EUR, "table": table, "station_distance": distances}
     (P.MODEL_DIR / "sensitivity.json").write_text(json.dumps(payload, indent=1), encoding="utf-8")
     lines = ["# Economic sensitivity check", "",
              f"Generated {payload['generated']} by `python src/optimize.py`. Whole of Baden-Württemberg, placeholder budgets "
-             f"AC €{P.BUDGET_PLACEHOLDER_EUR['AC']:,} and DC €{P.BUDGET_PLACEHOLDER_EUR['DC']:,}, target utilization "
-             f"{P.DEFAULT_LEVEL} (AC {u0['AC']:.1%}, DC {u0['DC']:.1%}), existing-station spacing AC "
-             f"{P.EXISTING_SPACING_M['AC']:,} m and DC {P.EXISTING_SPACING_M['DC']:,} m (candidates closer to an existing "
-             "station of their class are not eligible). One value changed at a time; everything else at "
-             "the defaults in `src/params.py` (decision record v2 §8, §9).", "",
-             "Columns: picks; overlap = share of the default picks that are picked again; profitable = candidates with "
-             "annual profit above 0 among the eligible candidates; flips = candidates that became unprofitable / "
-             "profitable (or ineligible / eligible) compared with the default; "
-             "mean points of the picks; total annual profit of the picks; break-even = occupancy per point at which a "
-             "2-point site covers its annual cost.", ""]
+             f"AC €{P.BUDGET_PLACEHOLDER_EUR['AC']:,} and DC €{P.BUDGET_PLACEHOLDER_EUR['DC']:,}. Sizing by the Erlang "
+             f"marginal-pair rule over the lifetime (optimizer_v1 §4), demand growth {growth_text}, existing-station "
+             f"spacing AC {P.EXISTING_SPACING_M['AC']:,} m and DC {P.EXISTING_SPACING_M['DC']:,} m (candidates closer to "
+             "an existing station of their class are not eligible). One value changed at a time; everything else at "
+             "the defaults in `src/params.py` (optimizer_v1 §8, cost table: demand_estimation_v2 §9).", "",
+             "Columns: picks; overlap = share of the default picks that are picked again; profitable = candidates with a "
+             "lifetime profit above 0 among the eligible candidates; flips = candidates that became unprofitable / "
+             "profitable (or ineligible / eligible) compared with the default; mean points of the picks; share of the "
+             "picks with more than 2 points; total lifetime profit and average profit per year of the picks; break-even "
+             "= predicted occupancy per point at 2 points at which a 2-point site has a lifetime profit of 0 (with the "
+             "row's growth).", ""]
     for cls in ("AC", "DC"):
-        lines += [f"## {cls}", "", "| Setting | Picks | Overlap | Profitable | Flips (− / +) | Mean points | Total profit € | Break-even |",
-                  "|---|---|---|---|---|---|---|---|"]
+        lines += [f"## {cls}", "",
+                  "| Setting | Picks | Overlap | Profitable | Flips (− / +) | Mean points | > 2 points | Lifetime profit € | Profit per year € | Break-even |",
+                  "|---|---|---|---|---|---|---|---|---|---|"]
         for name, rows in table.items():
             r = rows[cls]
-            ov = "–" if r["overlap_with_default"] is None else f"{r['overlap_with_default']:.0%}"
             be = "–" if r["break_even_occupancy_2pt"] is None else f"{r['break_even_occupancy_2pt']:.1%} ({r['break_even_occupancy_2pt'] * 24:.1f} h)"
-            lines.append(f"| {name} | {r['picks']} | {ov} | {r['profitable']:,} | {r['became_unprofitable']:,} / {r['became_profitable']:,} | "
-                         f"{r['mean_points'] if r['mean_points'] is not None else '–'} | {r['total_profit_eur']:,} | {be} |")
+            lines.append(f"| {name} | {r['picks']} | {_pct(r['overlap_with_default'])} | {r['profitable']:,} | "
+                         f"{r['became_unprofitable']:,} / {r['became_profitable']:,} | "
+                         f"{r['mean_points'] if r['mean_points'] is not None else '–'} | {_pct(r['share_above_2_points'])} | "
+                         f"{r['total_lifetime_profit_eur']:,} | {r['total_profit_per_year_eur']:,} | {be} |")
         lines.append("")
     lines += ["## Distance of the picks to the nearest existing station of the same class", "",
               "Competition check (v2 §8). Picks and profitable candidates are the eligible ones, so their distance is at "
@@ -297,13 +504,14 @@ def write_report(table, distances, u0, meta):
 
 
 def main():
-    df, meta = load_inputs()
-    base, table, u0 = sensitivity(df, meta)
+    df, slots, factors = load_inputs()
+    base, table, g0 = sensitivity(df, slots, factors)
     for cls in ("AC", "DC"):
         d = table["default"][cls]
+        be = "–" if d["break_even_occupancy_2pt"] is None else f"{d['break_even_occupancy_2pt']:.1%}"
         print(f"{cls}: {d['profitable']:,} profitable candidates, {d['picks']} picks, mean {d['mean_points']} points, "
-              f"break-even {d['break_even_occupancy_2pt']:.1%}")
-    write_report(table, station_distance(df, base), u0, meta)
+              f"break-even {be}")
+    write_report(table, station_distance(df, base), g0)
 
 
 if __name__ == "__main__":

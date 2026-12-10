@@ -15,7 +15,7 @@
 - [ ] Download the Zensus 2022 grids: average age, ownership rate, household size, share 65+ and under 18, living space per person (optional: net rent). Check the resolution per file.
 - [ ] OSM re-extracts from the local PBF: rail stations and P+R (`park_ride=yes`); leisure and tourism POIs; local roads (secondary, tertiary, residential); fuel stations, fast food and restaurants along roads (DC context; not in the v1 feature list yet). Confirm discounters are tagged `shop=supermarket` with a brand.
 - [x] Cost list with sources → v2 §9 cost table, `src/params.py`. (the budgets depend on it): hardware and installation per AC point (11 / 22 kW) and DC point (50 / 150 kW / HPC), grid connection, civil works, annual O&M, subsidies. One parameter file, each value marked sourced or assumed. (opt. §5 holds the older 8 Dec table; the code uses the 9 Dec v2 §9 values. Still weak: CPO roaming fees.)
-- [ ] Hourly demand profile per class (AC / DC, weekday / weekend) from the weekly parquet files; same pass: virtual k-point curves at large sites for the Erlang calibration (opt. §4). Needs the full history data once.
+- [x] Hourly demand profile per class (AC / DC, weekday / weekend) from the weekly parquet files; same pass: virtual k-point curves at large sites for the Erlang calibration (opt. §4). → `src/extract_profile.py` (10 Dec 2026).
 
 ## P1: site table and features (`src/prepare.py`)
 
@@ -35,7 +35,7 @@
 - [x] Combined new-site test, scored once.
 - [x] Error-vs-distance plot, which sets the "Low confidence" threshold. (Threshold done: 3 km; operator-type flag not done.) Also flag candidates near operator types absent from the feed.
 - [ ] Feed-vs-register diagnostic as an automated report: redo with full-year coordinates (weekly parquet files), per Kreis; check rural coverage and what the ≥ 14-day filter drops.
-- [ ] Sensitivity checks: block size. (Sizing target levels: done in `docs/results/economic_sensitivity.md`.)
+- [ ] Sensitivity checks: block size. (Growth off / 10 % per year: done in `docs/results/economic_sensitivity.md`; target levels removed with the Erlang sizing.)
 - [ ] Settle the open items in §10: ramp-up filter, batch sites, 923 unmatched stations. Tie-breaker thresholds: opt. §10. (√days weights: decided yes, 9 Dec 2026.)
 - [ ] Moran's I on the residuals (§11).
 - [x] Decide where the optimizer runs → browser (`app/js/optimizer.js`), mirrored in `src/optimize.py`. (browser or `serve.py`) before app work starts.
@@ -43,12 +43,12 @@
 ## P2: hand-off, optimizer, map
 
 - [x] Sizing lookup table and saturation rule (§5). → replaced by the v2 target-utilization rule.
-- [ ] Sizing: Erlang loss model, inversion and marginal-pair rule (opt. §4, decided 9 Dec 2026 on main; replaces the v2 target-utilization rule the code uses now); calibration against virtual k-point curves.
+- [x] Sizing: Erlang loss model, inversion and marginal-pair rule (opt. §4), lifetime version with demand growth; calibration against virtual k-point curves (`docs/results/erlang_calibration.md`). (10 Dec 2026)
 - [x] AC/DC context rule (opt. §3). Extract built-up areas only if the primary-road rule must be restricted.
 - [x] Precompute predictions for parking candidates (~117k) and 500 m cells (~49k) into `data/processed/`.
 - [x] Profit per candidate (opt. §5) and greedy optimizer by profit ÷ investment (deliberately simple): area filter, separate AC and DC € budgets, spacing rule (opt. §6). Plus minimum distance to existing stations (9 Dec 2026).
-- [x] Optimizer unit tests, built alongside: (`tests/test_optimize.py`; empty area not tested.) budget never exceeded, spacing respected, AC and DC kept apart, empty area handled. (Inversion returns served = predicted: open, comes with the Erlang sizing.)
-- [ ] Optimizer validation (opt. §8): backtest and sizing checks open; sensitivity of the spacing between picks open. (Where picks land, economic sensitivity and the existing-station rule off / on: done in `docs/results/economic_sensitivity.md`.)
+- [x] Optimizer unit tests, built alongside: (`tests/test_optimize.py`; empty area not tested.) budget never exceeded, spacing respected, AC and DC kept apart, empty area handled. (Inversion returns served = predicted: tested, 10 Dec 2026.)
+- [ ] Optimizer validation (opt. §8): sensitivity of the spacing between picks open. (Backtest of the picks: `docs/results/backtest.md`; sizing check: Erlang calibration; done 10 Dec 2026.) (Where picks land, economic sensitivity and the existing-station rule off / on: done in `docs/results/economic_sensitivity.md`.)
 - [x] Value assumptions for the energy and returns display: delivered kW per class, price and energy cost per kWh, lifetime, discount rate.
 - [x] Map: recommendation layer with budget and cost controls, cell heatmap, overused-stations layer. → `app/`.
 - [ ] Usability check with non-technical users.

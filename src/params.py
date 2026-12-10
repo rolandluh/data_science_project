@@ -37,6 +37,18 @@ VG250_ZIP = RAW / "vg250.zip"
 # RERUN: python src/run_pipeline.py --rebuild --from prepare     (~17 min, retrains the model)
 MIN_VALID_DAYS = 14  # a station (and a site part) needs at least this many valid days (v1 §2, decided)
 DC_KW = 50  # max power >= 50 kW = DC (v1 §2, decided)
+
+# ---------------------------------------------------------------------------
+# Hourly profile and virtual sites (optimizer_v1 §4; src/extract_profile.py, one pass over the history data)
+# ---------------------------------------------------------------------------
+# RERUN: delete both outputs, then python src/extract_profile.py (~25 min, needs data/processed/historie_parquet/),
+#        then python src/run_pipeline.py --rebuild --from evaluate   (backtest, calibration, sizing and the page all use them)
+PROFILE_OUT = PROCESSED / "auslastung_stundenprofil_bw.json"  # hourly profile per class, weekday and weekend
+VIRTUAL_SITES_OUT = PROCESSED / "virtuelle_standorte_bw.parquet"  # large sites: served hours capped at k points
+DAY_WEIGHTS = {"weekday": 5 / 7, "weekend": 2 / 7}  # Monday-Friday / Saturday-Sunday; public holidays count as weekdays
+CALIBRATION_MIN_POINTS = 6  # a site is "large" for the Erlang calibration with a median of >= 6 live points (decided 10 Dec 2026)
+CALIBRATION_K = (2, 4, 6)  # virtual station sizes compared with the Erlang curves
+BACKTEST_DRAWS = 100  # random pick orders in the backtest of the pick rule (src/evaluate.py, optimizer_v1 §8); RERUN: --only evaluate
 SITE_RADIUS_M = 50  # stations within 50 m form one site, single linkage (v1 §2, decided)
 REGISTER_MATCH_M = 50  # register rows within 50 m of a site give its opening date (v1 §2, decided)
 OWN_SITE_M = 50  # register points within 50 m count as the site's own points and are left out of competition (v1 §4)
@@ -128,13 +140,19 @@ FEATURE_RANGE_Q = (0.01, 0.99)  # training range used for the out-of-range check
 RANGE_FEATURES = ["residents_1km", "income_1km", "ev_share_5km", "points_1km", "dist_station_m", "dist_major_road_m"]
 
 # ---------------------------------------------------------------------------
-# Sizing (v2 §5)
+# Sizing: Erlang marginal-pair rule over the lifetime (optimizer_v1 §4, decided 9-10 Dec 2026; replaces v2 §5)
 # ---------------------------------------------------------------------------
-# RERUN: python src/run_pipeline.py --rebuild --from optimize    (< 1 min)
+# RERUN: python src/run_pipeline.py --rebuild --from optimize    (~2 min; the page's defaults and the sensitivity report)
 REFERENCE_POINTS = 2  # NO EFFECT: fixed to 2 in app/js/optimizer.js and src/optimize.py (a prediction is occupancy at 2 points, decided)
-# TARGET_LEVELS: only 0.5, 0.75, 0.9, 0.95 or 0.99 work (the percentiles src/analyze.py stores in model_meta.json)
-TARGET_LEVELS = {"comfortable": 0.75, "standard": 0.90, "lean": 0.95}  # percentile of today's occupancy (decided)
-DEFAULT_LEVEL = "standard"  # decided 9 Dec 2026
+# A predicted occupancy at 2 points at or above this share is capped there and flagged "near the ceiling": the inversion
+# from served to offered demand is ill-conditioned close to full (optimizer_v1 §4, step 4)
+SATURATION_SHARE = 0.95
+# Demand growth per point over the lifetime (lifetime version, decided 10 Dec 2026). Kreis scenario factors are used when
+# data/raw/standorttool_kreise.csv exists; until then a flat rate. 5 % per year: average occupancy of public points in
+# Germany about 12 % in 2025 and about 13 % in Dec 2026 (BDEW, cited by EnBW). A scenario, not a forecast.
+GROWTH_ON = True  # the page's "Demand growth" switch starts on (decided 10 Dec 2026)
+GROWTH_PER_YEAR = 0.05  # decided 10 Dec 2026
+SENSITIVITY_GROWTH = [0.10]  # extra growth rates in the sensitivity report (growth off is always reported)
 MAX_POINTS = {"AC": 8, "DC": 12}  # cap (decided)
 
 # ---------------------------------------------------------------------------
@@ -196,10 +214,8 @@ EXCLUDED_ACCESS = {"private", "no", "permit"}  # candidates: public parking only
 # Scenarios (v1 §9)
 # ---------------------------------------------------------------------------
 # RERUN: python src/run_pipeline.py --rebuild --from app_data    (< 1 min)
-# SCENARIO_CAP_Q: only 0.5, 0.75, 0.9, 0.95 or 0.99 work (percentiles stored by src/analyze.py)
 SCENARIO_YEARS = [2030, 2035]
 SUPPLY_TREND_YEARS = [2023, 2024, 2025]
-SCENARIO_CAP_Q = 0.99  # scenario occupancy capped at today's 99th percentile of the class
 
 
 def annuity_factor(rate=DISCOUNT_RATE, years=8):  # helper for notebooks; the pipeline uses src/optimize.py

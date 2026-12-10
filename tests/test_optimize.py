@@ -1,4 +1,5 @@
-"""v2 sizing, profit and optimizer (src/optimize.py) and its agreement with the page's app/js/optimizer.js."""
+"""Erlang marginal-pair sizing, lifetime profit and optimizer (src/optimize.py, optimizer_v1 §4-§6) and its
+agreement with the page's app/js/optimizer.js."""
 import json
 import shutil
 import subprocess
@@ -9,45 +10,151 @@ import pytest
 import optimize as O
 import params as P
 
-U = {"AC": 0.308, "DC": 0.207}
+FLAT = {"day_weights": P.DAY_WEIGHTS, "profiles": {c: {"weekday": [1 / 24] * 24, "weekend": [1 / 24] * 24} for c in ("AC", "DC")}}
+# Peaky profile: weekday evenings busy, weekends quieter; normalized to 5/7 sum(weekday) + 2/7 sum(weekend) = 1
+_wd = np.array([0.2] * 7 + [1.0] * 10 + [2.5] * 4 + [0.6] * 3)
+_we = 0.6 * _wd
+_scale = P.DAY_WEIGHTS["weekday"] * _wd.sum() + P.DAY_WEIGHTS["weekend"] * _we.sum()
+PEAKY = {"day_weights": P.DAY_WEIGHTS, "profiles": {c: {"weekday": list(_wd / _scale), "weekend": list(_we / _scale)} for c in ("AC", "DC")}}
+SLOTS = O.hour_slots(PEAKY, "AC")
+GROWTH_OFF = {"on": False, "rate": 0.05, "factors": None}
+GROWTH_5 = {"on": True, "rate": 0.05, "factors": None}
+
+
+def _settings(**kw):
+    s = {"cost": O.cost_settings("AC"), "slots": SLOTS, "growth": GROWTH_5, "maxPoints": 8, "spacing": 2000, "budget": 150_000}
+    return {**s, **kw}
+
+
+def _cand(i, occ, lat=48.5, lon=9.0, kreis="08416"):
+    D, sat = O.offered_demand([occ], SLOTS)
+    return {"id": i, "lat": lat, "lon": lon, "demand": float(D[0]), "sat": bool(sat[0]), "kreis": kreis}
 
 
 def test_annuity_and_investment_examples():
     assert O.annuity_factor(0.04, 8) == pytest.approx(0.14853, abs=1e-5)
     assert O.annuity_factor(0, 8) == 1 / 8
-    assert O.economics(0.1, 2, O.cost_settings("AC"), U["AC"])["investment"] == pytest.approx(11_100)  # v2 cost table
-    assert O.economics(0.1, 2, O.cost_settings("DC"), U["DC"])["investment"] == pytest.approx(173_301)
-    assert O.economics(0.1, 8, O.cost_settings("AC"), U["AC"])["investment"] == pytest.approx(1_500 + 1_740 + 8 * 4_800)
+    assert O.investment(2, O.cost_settings("AC")) == pytest.approx(11_100)  # v2 §9 cost table
+    assert O.investment(2, O.cost_settings("DC")) == pytest.approx(173_301)
+    assert O.investment(8, O.cost_settings("AC")) == pytest.approx(1_500 + 1_740 + 8 * 4_800)
 
 
-def test_sizing_rule_examples():
-    """v2 §5 example: AC 10 h per day -> 2 points, 20 h per day -> 4 points (u = 30.8 %), before the profit check."""
-    cheap = {**O.cost_settings("AC"), "point_eur": 0, "site_eur": 0, "running_eur": 0}
-    assert O.size_site(10 / 48, cheap, U["AC"], 8)["n"] == 2
-    assert O.size_site(20 / 48, cheap, U["AC"], 8)["n"] == 4
-    assert O.size_site(0.99, cheap, U["AC"], 8)["rule"] == 8  # 47.5 h / 14.8 h per pair -> 4 pairs
-    assert O.size_site(0.99, cheap, U["AC"], 6)["capped"] and O.size_site(0.99, cheap, U["AC"], 6)["n"] == 6
+def test_erlang_b_known_values():
+    served = O.erlang_served(1.0, 2)
+    assert served[1] == pytest.approx(0.5)  # B(1, 1) = 0.5
+    assert served[2] == pytest.approx(0.8)  # B(2, 1) = 0.5 / 2.5 = 0.2
+    assert O.erlang_served(0.0, 3).tolist() == [0, 0, 0, 0]
 
 
-def test_profit_check_drops_pairs_that_do_not_pay():
-    costly = {**O.cost_settings("AC"), "point_eur": 1e6}
-    site = O.size_site(20 / 48, costly, U["AC"], 8)
-    assert site["rule"] == 4 and site["n"] == 2 and site["dropped"] == 1
+def test_served_rises_with_points_and_demand_with_shrinking_steps():
+    S = O.served_curves([5.0, 20.0], np.ones(1), SLOTS, 10)[:, 0, :]
+    steps = np.diff(S, axis=1)
+    assert (steps > 0).all() and (np.diff(steps, axis=1) <= 1e-12).all()
+    assert (S[1, 1:] > S[0, 1:]).all()
+    assert (S[:, -1] <= np.array([5.0, 20.0]) + 1e-9).all()  # never serves more than is offered
+
+
+@pytest.mark.parametrize("slots", [O.hour_slots(FLAT, "AC"), SLOTS])
+def test_inversion_returns_predicted_served(slots):
+    occ = np.array([0.0, 0.01, 0.2, 0.5, 0.9])
+    D, sat = O.offered_demand(occ, slots)
+    assert not sat.any()
+    assert O.served_curves(D, np.ones(1), slots, 2)[:, 0, 2] == pytest.approx(occ * 48, abs=1e-6)
+    assert (D >= occ * 48 - 1e-9).all()  # offered demand includes the drivers a full site turned away
+
+
+def test_saturation_cap_flags():
+    D, sat = O.offered_demand([0.97, 0.95, 0.5], SLOTS)
+    assert sat.tolist() == [True, True, False]
+    assert O.served_curves(D[:1], np.ones(1), SLOTS, 2)[0, 0, 2] == pytest.approx(P.SATURATION_SHARE * 48, abs=1e-6)
+
+
+def test_zero_occupancy_is_never_profitable():
+    s = _settings()
+    cands = [_cand(1, 0.0)]
+    res = O.optimize(cands, s)
+    assert res["picks"] == [] and res["profitable"] == 0
+    site = O.site_of(O.prepare_sites(cands, s), 0, cands[0], s)
+    assert site["hoursPerPoint"] == 0 and site["turnAway"] == 0 and site["payback"] is None
+
+
+def test_growth_off_npv_equals_annual_profit_over_annuity():
+    s = _settings(growth=GROWTH_OFF)
+    cands = [_cand(1, 0.3)]
+    site = O.site_of(O.prepare_sites(cands, s), 0, cands[0], s)
+    c = s["cost"]
+    annual = site["margin"] - site["running"] - site["investment"] * O.annuity_factor(c["rate"], c["lifetime"])
+    assert site["profit"] == pytest.approx(annual, rel=1e-12)
+    assert site["npv"] == pytest.approx(annual / O.annuity_factor(c["rate"], c["lifetime"]), rel=1e-12)
+
+
+def test_kreis_growth_interpolation():
+    growth = {"on": True, "rate": 0.05, "factors": {"08416": {"2030": 1.4, "2035": 2.0}}}
+    g = O.growth_path(10, growth, "08416")  # 2027 .. 2036
+    assert g[1] == pytest.approx(1.2) and g[7] == pytest.approx(1.88) and g[9] == pytest.approx(2.0)
+    assert O.growth_path(3, growth, "08999") == pytest.approx([1.05, 1.05 ** 2, 1.05 ** 3])  # Kreis without factors: rate
+    assert O.growth_path(3, GROWTH_OFF).tolist() == [1, 1, 1]
+
+
+def test_best_size_is_argmax_npv_and_ties_take_smaller():
+    s = _settings(cost={**O.cost_settings("DC")}, slots=O.hour_slots(PEAKY, "DC"), maxPoints=12)
+    cands = [{"id": i, "lat": 48.5, "lon": 9.0, "demand": d} for i, d in enumerate([5.0, 30.0, 80.0, 200.0])]
+    prep = O.prepare_sites(cands, s)
+    table = O.npv_table(prep["S"], s["cost"], O.sizes(12))
+    assert prep["n"].tolist() == [O.sizes(12)[j] for j in table.argmax(axis=1)]
+    assert len(set(prep["n"].tolist())) > 1  # the busier sites get more points
+    free = {**s["cost"], "point_eur": 0, "running_eur": 0, "grid_eur_per_kw": 0}
+    tie = O.prepare_sites([{"id": 9, "lat": 48.5, "lon": 9.0, "demand": 0.0}], {**s, "cost": free})
+    assert tie["n"].tolist() == [2]
+
+
+def test_expansion_year_hand_case():
+    s = _settings(cost=O.cost_settings("DC"), slots=O.hour_slots(PEAKY, "DC"), maxPoints=12,
+                  growth={"on": True, "rate": 0.25, "factors": None})
+    cands = [{"id": 1, "lat": 48.5, "lon": 9.0, "demand": 40.0}]
+    prep = O.prepare_sites(cands, s)
+    site = O.site_of(prep, 0, cands[0], s)
+    n, S, c = site["n"], prep["S"][0], s["cost"]
+    m, a = O.margin_per_hour(c), O.annuity_factor(c["rate"], c["lifetime"])
+    need = (O.investment(n + 2, c) - O.investment(n, c)) * a + 2 * c["running_eur"]
+    years = [t + 1 for t in range(S.shape[0]) if 365 * m * (S[t, n + 2] - S[t, n]) >= need]
+    assert site["expansionYear"] == (years[0] if years else None)
+    assert site["expansionYear"] is not None  # 25 % growth makes the next pair pay within the lifetime
+
+
+def test_odd_and_tiny_caps():
+    cands = [_cand(1, 0.6)]
+    one = O.site_of(O.prepare_sites(cands, _settings(maxPoints=1)), 0, cands[0], _settings(maxPoints=1))
+    assert one["n"] == 1 and one["expansionYear"] is None and one["pairs"] == []
+    s5 = _settings(maxPoints=5, cost={**O.cost_settings("AC"), "point_eur": 0, "running_eur": 0})
+    five = O.site_of(O.prepare_sites(cands, s5), 0, cands[0], s5)
+    assert five["n"] == 4 and five["expansionYear"] is None and five["capped"]
+
+
+def test_override_above_cap():
+    s = _settings(overrides={1: 14})
+    cands = [_cand(1, 0.3)]
+    prep = O.prepare_sites(cands, s)
+    site = O.site_of(prep, 0, cands[0], s)
+    assert prep["S"].shape[2] == 17 and site["n"] == 14 and site["override"]
+    assert site["expansionYear"] is None and [p["k"] for p in site["pairs"]] == [2, 4, 6, 8, 10, 12, 14]
 
 
 def _case(seed=3, n=400):
     rng = np.random.default_rng(seed)
+    occ = rng.beta(2, 7, n)
+    D, sat = O.offered_demand(occ, SLOTS)
+    kreise = ["08416", "08115", "08111"]
     cands = [{"id": i, "lat": float(48.0 + rng.random() * 0.5), "lon": float(8.5 + rng.random() * 0.7),
-              "occ": float(rng.beta(2, 9))} for i in range(n)]
-    return cands, {"cost": O.cost_settings("AC"), "u": U["AC"], "maxPoints": 8, "spacing": 2000, "budget": 150_000,
-                   "overrides": {5: 6}}
+              "demand": float(D[i]), "sat": bool(sat[i]), "kreis": kreise[i % 3]} for i in range(n)]
+    return cands, _settings(overrides={5: 6, 7: 14})
 
 
 def test_greedy_respects_budget_spacing_and_profit():
     cands, s = _case()
     res = O.optimize(cands, s)
-    assert res["used"] <= s["budget"]
-    assert all(p["profit"] > 0 for p in res["picks"])
+    assert res["picks"] and res["used"] <= s["budget"]
+    assert all(p["npv"] > 0 for p in res["picks"])
     picks = res["picks"]
     for i, a in enumerate(picks):
         for b in picks[i + 1:]:
@@ -56,26 +163,36 @@ def test_greedy_respects_budget_spacing_and_profit():
     assert ratios == sorted(ratios, reverse=True)
 
 
-def test_never_picks_unprofitable():
+def test_never_picks_unprofitable_and_handles_an_empty_area():
     cands, s = _case()
-    s = {**s, "cost": {**s["cost"], "price": 0.0}}
-    assert O.optimize(cands, s)["picks"] == []
+    assert O.optimize(cands, {**s, "cost": {**s["cost"], "price": 0.0}})["picks"] == []
+    empty = O.optimize([], s)
+    assert empty["picks"] == [] and empty["inArea"] == 0 and empty["used"] == 0
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
-def test_python_and_javascript_agree(tmp_path):
+@pytest.mark.parametrize("variant", ["growth on", "growth off", "kreis factors, lifetime 3"])
+def test_python_and_javascript_agree(tmp_path, variant):
     cands, s = _case()
-    case = {"cands": cands, "settings": s, "sizing": [[o, m] for o in (0.05, 0.2, 0.4, 0.7) for m in (2, 8, 12)]}
+    if variant == "growth off":
+        s = {**s, "growth": GROWTH_OFF}
+    if variant.startswith("kreis"):
+        s = {**s, "growth": {"on": True, "rate": 0.05, "factors": {"08416": {"2030": 1.4, "2035": 2.0}}},
+             "cost": {**s["cost"], "lifetime": 3, "rate": 0.0}}
+    js_s = {**s, "slots": {k: list(v) for k, v in s["slots"].items()}}
     path = tmp_path / "case.json"
-    path.write_text(json.dumps(case), encoding="utf-8")
-    js = json.loads(subprocess.run(["node", "tests/js/run_optimizer.mjs", str(path)], capture_output=True, text=True, check=True).stdout)
+    path.write_text(json.dumps({"cands": cands, "settings": js_s}), encoding="utf-8")
+    js = json.loads(subprocess.run(["node", "tests/js/run_optimizer.mjs", str(path)], capture_output=True, text=True,
+                                   check=True).stdout)
     py = O.optimize(cands, s)
     assert [p["id"] for p in js["result"]["picks"]] == [p["id"] for p in py["picks"]]
     for a, b in zip(js["result"]["picks"], py["picks"]):
-        assert a["n"] == b["n"] and a["profit"] == pytest.approx(b["profit"], rel=1e-12)
+        assert (a["n"], a["expansionYear"], a["gridPoints"], a["capped"]) == (b["n"], b["expansionYear"], b["gridPoints"], b["capped"])
+        for key in ("npv", "profit", "investment", "served", "turnAway"):
+            assert a[key] == pytest.approx(b[key], rel=1e-9, abs=1e-9)
+        assert (a["payback"] is None) == (b["payback"] is None)
+        if a["payback"] is not None:
+            assert a["payback"] == pytest.approx(b["payback"], rel=1e-9)
+        assert [(p["k"], p["pays"]) for p in a["pairs"]] == [(p["k"], p["pays"]) for p in b["pairs"]]
     for key in ("used", "profitable", "skippedSpacing", "skippedBudget"):
         assert js["result"][key] == pytest.approx(py[key])
-    for (occ, m), a in zip(case["sizing"], js["sized"]):
-        b = O.size_site(occ, s["cost"], s["u"], m)
-        assert (a["n"], a["dropped"]) == (b["n"], b["dropped"]) and a["profit"] == pytest.approx(b["profit"], rel=1e-12)
-    assert js["annuity"] == pytest.approx(O.annuity_factor(0.04, 8), rel=1e-15)

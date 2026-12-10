@@ -1,15 +1,15 @@
 // EV charging site recommender for Baden-Württemberg.
-// Reads the browser-sized files written by src/app_data.py (schema: app/README.md), runs the v2 sizing and optimizer
-// (js/optimizer.js, decision record v2 section 5 and 9) live on every input change, and explains every input and output
-// with info points (explain.json).
+// Reads the browser-sized files written by src/app_data.py (schema: app/README.md), runs the Erlang marginal-pair sizing
+// over the lifetime and the optimizer (js/optimizer.js, optimizer_v1 sections 4 to 6) live on every input change, and
+// explains every input and output with info points (explain.json).
 import "./js/errorlog.js";
 import { byId, escapeHtml, num, classIndex, storage } from "./js/util.js";
 import { loadJSON, toast } from "./js/status.js";
-import { optimize as optimizeType, sizeSite, M_PER_DEG_LAT, mPerDegLon, distanceM } from "./js/optimizer.js";
+import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM } from "./js/optimizer.js";
 
 const DATA = "../data/processed/app/";
 const LOAD_ID = Date.now();
-const DATA_VERSION = 3; // must match APP_DATA_VERSION in src/app_data.py
+const DATA_VERSION = 4; // must match APP_DATA_VERSION in src/app_data.py
 const FILES = ["candidates", "cells", "stations", "overused", "sizing", "scenarios", "defaults", "places"];
 const TYPES = ["AC", "DC"];
 // Detailed cost table: [key in build_types, label, display factor (stored value x factor = shown value), step]
@@ -32,7 +32,6 @@ const MAX_CANDIDATE_DOTS = 15000;
 const RANKED_LIMIT = 200; // picks beyond this rank get a plain dot on the map and no list row (keeps big budgets fast)
 const NEAR_LIMIT = 10; // "close to profitable" list: best site of up to this many municipalities without a pick
 const RUN_DELAY_MS = 120;
-let YEARS = []; // scenario years as strings; empty = no future district factors, all year UI hidden
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const hours = (occupancy) => occupancy * 24;
@@ -190,7 +189,9 @@ const markers = new Map(); // candidate id -> pick marker
 let D = null; // all loaded files
 let C = null; // candidates as typed arrays
 let kreisFeatures = []; // index-aligned with D.candidates.kreise
-let factors = null; // { "2030": Float32Array per Kreis index, "2035": ... }
+let kreisGrowth = null; // { Kreis index: { "2030": factor, "2035": factor } } from scenarios.json, null without the StandortTOOL file
+let SLOTS = null; // { AC, DC }: 48 hour slots of the Erlang sizing (sizing.json)
+const curveCache = new Map(); // candidate id -> served curves (js/optimizer.js curvesFor); cleared when the area changes
 const places = new Map(); // datalist label -> [lat, lon]
 
 function fatal(message) {
@@ -235,6 +236,8 @@ function prepareCandidates() {
     lat: new Float64Array(n),
     lon: new Float64Array(n),
     occ: new Float32Array(n),
+    demand: new Float64Array(n), // offered point-hours per day today (pipeline inversion of occ, optimizer_v1 §4)
+    sat: new Uint8Array(n), // 1 = prediction near the ceiling, offered demand capped
     kreis: new Uint8Array(n),
     gem: new Uint16Array(n), // municipality index into D.candidates.gemeinden
     oor: new Uint8Array(n), // number of key features outside the training range
@@ -248,6 +251,8 @@ function prepareCandidates() {
     arrays.lat[i] = row[col.lat];
     arrays.lon[i] = row[col.lon];
     arrays.occ[i] = row[col.occ];
+    arrays.demand[i] = row[col.demand];
+    arrays.sat[i] = row[col.sat];
     arrays.kreis[i] = row[col.kreis];
     arrays.gem[i] = row[col.gemeinde];
     arrays.type[i] = row[col.type] === "DC" ? 1 : 0;
@@ -279,11 +284,10 @@ function lowReasons(i) {
 }
 
 function prepareFactors() {
-  YEARS = (D.scenarios.years || []).map(String);
-  factors = {};
-  YEARS.forEach((year) => {
-    factors[year] = Float32Array.from(D.candidates.kreise, (k) => (D.scenarios.factors[k.ags] || {})[year] || 1);
-  });
+  const byAgs = D.scenarios.factors || {};
+  kreisGrowth = Object.keys(byAgs).length
+    ? Object.fromEntries(D.candidates.kreise.map((k, i) => [i, byAgs[k.ags]]).filter(([, f]) => f)) : null;
+  SLOTS = { AC: hourSlots(D.sizing, "AC"), DC: hourSlots(D.sizing, "DC") };
 }
 
 function preparePlaces() {
@@ -317,7 +321,7 @@ const state = {
   spacing: { AC: 500, DC: 3000 },
   existing: { AC: 250, DC: 1000 }, // minimum distance to an existing station of the same type (0 = off)
   hideLow: false,
-  level: "standard", // occupancy level for sizing: comfortable / standard / lean
+  growth: { on: true, rate: 0.05 }, // demand growth over the lifetime (Kreis factors replace the rate when available)
   lowConfKm: 2,
   lowCount: 0,
   overrides: new Map(), // candidate id -> points
@@ -382,13 +386,6 @@ function fillCostInputs() {
   });
 }
 
-// Target utilization of each level as hours per point per day (u x 24)
-function buildLevelTable() {
-  const u = D.sizing.u_target;
-  byId("level-body").innerHTML = Object.keys(D.sizing.levels).map((level) =>
-    `<tr data-level="${level}"><th scope="row">${level[0].toUpperCase()}${level.slice(1)}</th><td>${num(u[level].AC * 24, 1)}</td><td>${num(u[level].DC * 24, 1)}</td></tr>`).join("");
-}
-
 function buildKreisList() {
   const list = byId("kreis-list");
   list.innerHTML = D.candidates.kreise.map((k, i) =>
@@ -441,17 +438,19 @@ function readInputs() {
   state.charger = radioValue("charger");
   state.budgetMode = radioValue("budget-mode");
   state.hideLow = byId("hide-low").checked;
-  state.level = radioValue("level") || "standard";
+  state.growth.on = byId("growth-on").checked;
+  state.growth.rate = Math.min(1, Math.max(-0.5, numberOf(byId("growth-rate"), D.defaults.growth.rate * 100) / 100));
+  byId("growth-rate-field").hidden = Boolean(kreisGrowth);
+  byId("growth-rate").disabled = !state.growth.on;
+  byId("growth-note").textContent = !state.growth.on ? "Off: every year has today's predicted demand."
+    : kreisGrowth ? "Each site's demand grows with its Kreis scenario factor (StandortTOOL), interpolated per year."
+      : `Demand per point grows ${num(state.growth.rate * 100, 1)} % per year (×${num((1 + state.growth.rate) ** 8, 2)} after 8 years). A scenario, not a forecast.`;
   const lowConfKm = Math.max(0.1, numberOf(byId("lowconf-km"), D.candidates.meta.low_confidence_m / 1000));
   if (lowConfKm !== state.lowConfKm || !state.lowCount) {
     state.lowConfKm = lowConfKm;
     state.lowCount = setLowConfidence(lowConfKm);
   }
   byId("lowconf-note").textContent = `${num((state.lowCount / C.n) * 100, 1)} % of all candidates`;
-  const u = D.sizing.u_target[state.level];
-  byId("level-note").textContent = `Target: a point is in use ${num(u.AC * 24, 1)} h per day (AC) / ${num(u.DC * 24, 1)} h (DC), ` +
-    `the ${num(D.sizing.levels[state.level] * 100, 0)}th percentile of today's stations. More points are added only while a site's demand exceeds this.`;
-  document.querySelectorAll("#level-body tr").forEach((tr) => tr.classList.toggle("is-current", tr.dataset.level === state.level));
   TYPES.forEach((t) => {
     const budget = numberOrNull(byId(`budget-${t}`));
     state.budget[t] = budget === null ? null : Math.max(0, budget);
@@ -486,8 +485,9 @@ function setTab(type) {
 function initInputs() {
   const d = D.defaults;
   state.cost = clone(d.build_types);
-  state.level = D.sizing.default_level || "standard";
-  document.querySelectorAll('input[name="level"]').forEach((input) => { input.checked = input.value === state.level; });
+  state.growth = { ...d.growth };
+  byId("growth-on").checked = d.growth.on;
+  byId("growth-rate").value = Number((d.growth.rate * 100).toFixed(2));
   TYPES.forEach((t) => {
     byId(`budget-${t}`).value = "";
     byId(`budget-${t}`).placeholder = `e.g. ${num(d.budget_eur[t])}`;
@@ -500,7 +500,6 @@ function initInputs() {
   byId("place").value = "";
   document.querySelectorAll('input[name="area-mode"], input[name="charger"]').forEach((input) => { input.checked = false; });
   buildCostTable();
-  buildLevelTable();
   buildKreisList();
   kreiseChanged();
 
@@ -626,15 +625,6 @@ map.on("click", (event) => {
 // ---------------------------------------------------------------------------
 // Sizing and optimizer: js/optimizer.js (decision record v2 section 5 and 9), run on today's prediction
 // ---------------------------------------------------------------------------
-// Site demand in a scenario year: point-hours x Kreis factor, capped at today's highest occupancy (only with years in scenarios.json)
-function scenarioDemand(pick, year) {
-  const cap = D.scenarios.occ_cap[pick.type];
-  const raw = C.occ[pick.i] * factors[year][C.kreis[pick.i]];
-  const occ2 = Math.min(raw, cap);
-  const pointHours = occ2 * D.sizing.reference_points * 24;
-  return { pointHours, hoursPerPoint: pointHours / pick.points, capped: raw > cap };
-}
-
 // Existing-station spacing (params.EXISTING_SPACING_M): a candidate closer than the distance to an existing station
 // of its own type is not eligible (same rule in src/optimize.py)
 function eligible(i) {
@@ -644,12 +634,19 @@ function eligible(i) {
 function settingsFor(type, budget) {
   return {
     cost: costFor(type),
-    u: D.sizing.u_target[state.level][type],
+    slots: SLOTS[type],
+    growth: { on: state.growth.on, rate: state.growth.rate, factors: kreisGrowth },
     maxPoints: state.maxPts[type],
     spacing: state.spacing[type],
     budget,
     overrides: state.overrides,
+    cache: curveCache,
   };
+}
+
+// What the optimizer needs of candidate i
+function candidateInput(i) {
+  return { id: C.rows[i][C.col.id], lat: C.lat[i], lon: C.lon[i], demand: C.demand[i], sat: C.sat[i], kreis: C.kreis[i] };
 }
 
 function optimize(type, inArea) {
@@ -663,7 +660,7 @@ function optimize(type, inArea) {
   for (let i = 0; i < C.n; i++) {
     if (C.type[i] !== t || (state.hideLow && C.low[i]) || !inArea(i)) continue;
     if (!eligible(i)) { nearExisting++; continue; } // existing-station spacing: not eligible, never reaches the optimizer
-    list.push({ id: C.rows[i][C.col.id], lat: C.lat[i], lon: C.lon[i], occ: C.occ[i] });
+    list.push(candidateInput(i));
   }
   const settings = settingsFor(type, budget);
   const result = optimizeType(list, settings);
@@ -680,15 +677,32 @@ function optimize(type, inArea) {
 // "Close to profitable": for every municipality in the area without a pick of this type, its best candidate.
 // Either it is profitable but was not picked (blocked by the spacing rule or the budget), or it is unprofitable and we
 // show how many hours per point per day it would need to break even. Display only; the optimizer is unchanged.
-// One candidate sized and priced like a pick, with the hours per point it would need to break even
+// One candidate sized and priced like a pick, with the hours per point it would need to break even over its lifetime:
+// lifetime margin R and lifetime cost K (investment + discounted running costs); about R / K of the needed usage
+function breakEven(npv, investment, n, hoursPerPoint, s) {
+  const sumDisc = discount(s.cost).reduce((a, b) => a + b, 0);
+  const cost = investment + n * s.cost.running_eur * sumDisc;
+  const revenue = npv + cost;
+  return {
+    neededPerPoint: revenue > 0 ? (hoursPerPoint * cost) / revenue : Infinity,
+    shortfall: npv > 0 ? 0 : revenue > 0 ? 1 - revenue / cost : 1,
+  };
+}
+
 function candidateEntry(i, type, s) {
-  const c = s.cost;
-  const id = C.rows[i][C.col.id];
-  const marginPerHour = c.delivered_kw * (c.price + c.quota - c.energy); // € per served point-hour
-  const site = sizeSite(C.occ[i], c, s.u, s.maxPoints, s.overrides.get(id) || null);
-  const neededPerPoint = marginPerHour > 0 ? site.annualCost / (marginPerHour * 365) / site.n : Infinity;
-  const shortfall = site.profit > 0 ? 0 : 1 - site.hoursPerPoint / neededPerPoint;
-  return { ...site, id, i, type, points: site.n, low: Boolean(C.low[i]), near: true, neededPerPoint, shortfall };
+  const cand = candidateInput(i);
+  const site = sizeSite(cand, s);
+  return { ...site, id: cand.id, i, type, points: site.n, low: Boolean(C.low[i]), near: true,
+    ...breakEven(site.npv, site.investment, site.n, site.hoursPerPoint, s) };
+}
+
+// The same ranking values as candidateEntry, without the full popup detail (scored for every candidate in the area)
+function candidateScore(i, s) {
+  const cand = candidateInput(i);
+  const e = curvesFor(cand, s);
+  const best = bestSize(e, cand, s);
+  const hoursPerPoint = e.curves[best.n] / best.n; // year 1 (t = 0)
+  return { i, id: cand.id, npv: best.npv, ...breakEven(best.npv, best.investment, best.n, hoursPerPoint, s) };
 }
 
 // Popup for a clicked candidate dot; a candidate that is a pick or in the near list opens that entry instead
@@ -711,13 +725,12 @@ function nearProfitable(type, list, result, s) {
     const i = C.byId.get(cand.id);
     const g = C.gem[i];
     if (picked.has(g)) continue;
-    const entry = candidateEntry(i, type, s);
-    const { shortfall } = entry;
-    const site = entry;
+    const entry = candidateScore(i, s);
     const prev = best.get(g);
-    if (!prev || shortfall < prev.shortfall || (shortfall === prev.shortfall && site.profit > prev.profit)) best.set(g, entry);
+    if (!prev || entry.shortfall < prev.shortfall || (entry.shortfall === prev.shortfall && entry.npv > prev.npv)) best.set(g, entry);
   }
-  return [...best.values()].sort((a, b) => a.shortfall - b.shortfall || b.profit - a.profit || a.id - b.id).slice(0, NEAR_LIMIT);
+  return [...best.values()].sort((a, b) => a.shortfall - b.shortfall || b.npv - a.npv || a.id - b.id).slice(0, NEAR_LIMIT)
+    .map((x) => candidateEntry(x.i, type, s)); // full detail only for the entries shown
 }
 
 // ---------------------------------------------------------------------------
@@ -725,6 +738,7 @@ function nearProfitable(type, list, result, s) {
 // ---------------------------------------------------------------------------
 let results = { AC: null, DC: null };
 let lastAreaKey = "";
+let lastCacheKey = "";
 let ready = false;
 const modelMeta = {}; // filled from candidates.json meta.model
 
@@ -734,6 +748,11 @@ function run() {
   ready = steps.every((s) => s.done);
   const start = performance.now();
   const inArea = areaFilter();
+  const cacheKey = `${state.areaMode}|${state.center}|${state.radiusKm}|${[...state.kreise]}`;
+  if (cacheKey !== lastCacheKey) {
+    lastCacheKey = cacheKey;
+    curveCache.clear(); // the served-curve cache holds only the candidates of the current area
+  }
   results = ready ? { AC: optimize("AC", inArea), DC: optimize("DC", inArea) } : { AC: null, DC: null };
   const elapsed = performance.now() - start;
   if (!ready) state.active = null;
@@ -789,13 +808,13 @@ function placeLabel(pick) {
 
 function nearNote(pick) {
   if (!pick.near) return "";
-  if (pick.profit > 0) {
-    return `<p class="near-note">Not proposed although profitable (${euro(pick.profit)} per year): the spacing rule or the budget left no room for it.</p>`;
+  if (pick.npv > 0) {
+    return `<p class="near-note">Not proposed although profitable (lifetime profit ${euro(pick.npv)}): the spacing rule or the budget left no room for it.</p>`;
   }
   const needed = Number.isFinite(pick.neededPerPoint)
-    ? `It would need <b>${num(pick.neededPerPoint, 1)} h</b> per point per day to break even; the prediction is <b>${num(pick.hoursPerPoint, 1)} h</b> (${num(pick.shortfall * 100, 0)} % short).`
+    ? `It would need about <b>${num(pick.neededPerPoint, 1)} h</b> per point per day in year 1 to break even over its lifetime; the prediction gives <b>${num(pick.hoursPerPoint, 1)} h</b> (${num(pick.shortfall * 100, 0)} % short).`
     : "The price does not cover the energy cost, so no site can break even.";
-  return `<p class="near-note">Not proposed: annual profit ${euro(pick.profit)}. ${needed}</p>`;
+  return `<p class="near-note">Not proposed: lifetime profit ${euro(pick.npv)}. ${needed}</p>`;
 }
 
 function reasonText(pick) {
@@ -803,45 +822,68 @@ function reasonText(pick) {
   return pick.type === "DC" ? `DC: ${reason}` : "AC: no motorway, primary road or supermarket nearby";
 }
 
-const paybackText = (years) => (years === null ? "–" : `${num(years, 1)} yr`);
+const paybackText = (years) => (years === null ? "not within the lifetime" : `${num(years, 1)} yr`);
+const calendarYear = (t) => BASE_YEAR + t; // year t of operation (t = 1 is the first year)
 
 function pointIcons(pick) {
   return `<span class="point-icons" aria-hidden="true">${'<i></i>'.repeat(Math.min(pick.points, 40))}</span>`;
 }
 
+// Demand and served hours over the lifetime (year 1, 2030 if inside the lifetime, last year) from the cached curves
+function lifetimeTable(pick) {
+  const s = settingsFor(pick.type, 0);
+  const e = curvesFor(candidateInput(pick.i), s);
+  const K = e.nTop + 1;
+  const L = e.g.length;
+  const years = [...new Set([0, 2030 - BASE_YEAR - 1, L - 1])].filter((t) => t >= 0 && t < L).sort((a, b) => a - b);
+  const cell = (t) => e.curves[t * K + pick.points];
+  return `<table class="demand-table">
+      <caption>Demand over the lifetime <button class="info" type="button" data-info="demand_years">i</button></caption>
+      <thead><tr><th></th>${years.map((t) => `<th scope="col">${calendarYear(t + 1)}</th>`).join("")}</tr></thead>
+      <tbody>
+        <tr><th scope="row">Arriving point-h / day</th>${years.map((t) => `<td>${num(C.demand[pick.i] * e.g[t], 1)}</td>`).join("")}</tr>
+        <tr><th scope="row">Served h / point / day</th>${years.map((t) => `<td>${(cell(t) / pick.points).toFixed(1)}</td>`).join("")}</tr>
+      </tbody></table>`;
+}
+
+// Pair-by-pair justification: what each pair of points rescues and whether that pays over the lifetime
+function pairTable(pick) {
+  if (!pick.pairs.length) return "";
+  const last = pick.years;
+  return `<table class="demand-table pair-table">
+      <caption>Why ${pick.points} points <button class="info" type="button" data-info="pairs">i</button></caption>
+      <thead><tr><th scope="col">Points</th><th scope="col">Rescued h / day<br>${calendarYear(1)} → ${calendarYear(last)}</th><th scope="col">Value / cost over the lifetime</th><th scope="col">Pays?</th></tr></thead>
+      <tbody>${pick.pairs.map((p) => `<tr class="${p.k <= pick.points ? "is-built" : ""}"><th scope="row">${p.k - 1}–${p.k}</th>
+        <td>${num(p.rescued1, 1)} → ${num(p.rescuedL, 1)}</td><td>${euro(p.value)} / ${euro(p.cost)}</td><td>${p.pays ? "yes" : "no"}</td></tr>`).join("")}</tbody></table>`;
+}
+
 // Per-pick facts, shared by the map popup and the expanded list row
 function pickInfoHtml(pick) {
   const row = C.rows[pick.i];
-  const dropped = pick.dropped > 0 && !pick.override
-    ? `<p class="hint flush">${pick.dropped} pair${pick.dropped === 1 ? "" : "s"} of points dropped by the profit check (the last pair did not add profit).</p>` : "";
-  const capped = pick.capped && !pick.override
-    ? `<p class="hint flush">Cap applied: the target utilization asked for ${pick.rule} points, the maximum is ${state.maxPts[pick.type]}.</p>` : "";
-  const years = YEARS.map((year) => ({ year, ...scenarioDemand(pick, year) }));
-  const yearTable = years.length ? `<table class="demand-table">
-      <caption>Site demand by year <button class="info" type="button" data-info="demand_years">i</button></caption>
-      <thead><tr><th></th><th scope="col">Today</th>${years.map((c) => `<th scope="col">${c.year}</th>`).join("")}</tr></thead>
-      <tbody>
-        <tr><th scope="row">Point-h / day</th><td>${num(pick.demand, 0)}</td>${years.map((c) => `<td>${num(c.pointHours, 0)}${c.capped ? "*" : ""}</td>`).join("")}</tr>
-        <tr><th scope="row">h / point / day</th><td>${(pick.demand / pick.points).toFixed(1)}</td>${years.map((c) => `<td>${c.hoursPerPoint.toFixed(1)}</td>`).join("")}</tr>
-      </tbody></table>
-    ${years.some((y) => y.capped) ? '<p class="hint flush">* capped at today\'s highest occupancy</p>' : ""}` : "";
+  const plan = [
+    pick.expansionYear ? `expand to ${pick.points + 2} in ${calendarYear(pick.expansionYear)}` : "",
+    pick.gridPoints > pick.points ? `connect the grid for ${pick.gridPoints}` : "",
+  ].filter(Boolean).join(" · ");
+  const capped = pick.capped
+    ? `<p class="hint flush">Cap applied: another pair would pay, but the maximum is ${state.maxPts[pick.type]} points.</p>` : "";
+  const ceiling = pick.sat
+    ? '<p class="hint flush warn-note">Near the ceiling: the prediction is almost full at 2 points, so the arriving demand is capped and the size may be too small.</p>' : "";
   const reasons = lowReasons(pick.i);
   return `${nearNote(pick)}
-    <div class="points-cue">${pointIcons(pick)}<span><b>${pick.points}</b> charging points${pick.override ? ` <span class="hint-inline">(your override${pick.rule ? `; rule: ${pick.rule}` : ""})</span>` : ""}
+    <div class="points-cue">${pointIcons(pick)}<span><b>${pick.points}</b> charging points now${pick.override ? ' <span class="hint-inline">(your override)</span>' : ""}${plan ? ` <span class="hint-inline">· ${plan}</span>` : ""}
       <button class="info" type="button" data-info="points">i</button></span></div>
     <dl class="pick-facts">
-      <dt>Site demand D <button class="info" type="button" data-info="demand">i</button></dt><dd>${num(pick.demand, 1)} point-hours per day</dd>
-      <dt>Served hours H</dt><dd>${num(pick.served, 1)} point-hours per day (${num(pick.hoursPerPoint, 1)} h per point)</dd>
-      <dt>Energy</dt><dd>${num(pick.kwhPerDay, 0)} kWh per day</dd>
+      <dt>Lifetime profit <button class="info" type="button" data-info="lifetime_profit">i</button></dt><dd><b>${euro(pick.npv)}</b> <span class="hint-inline">over ${pick.years} years, discounted; ${euro(pick.profit)} per year on average</span></dd>
       <dt>Investment <button class="info" type="button" data-info="site_cost">i</button></dt><dd>${euro(pick.investment)}</dd>
-      <dt>Annual sales</dt><dd>${euro(pick.sales)}</dd>
-      <dt>Annual energy cost</dt><dd>${euro(pick.energyCost)}</dd>
-      <dt>Annual running cost</dt><dd>${euro(pick.running)}</dd>
-      <dt>Annual profit</dt><dd><b>${euro(pick.profit)}</b> <span class="hint-inline">after the yearly share of the investment</span></dd>
       <dt>Payback</dt><dd>${paybackText(pick.payback)}</dd>
+      <dt>Arriving demand <button class="info" type="button" data-info="demand">i</button></dt><dd>${num(pick.demand, 1)} point-hours per day in ${calendarYear(1)}</dd>
+      <dt>Served</dt><dd>${num(pick.served, 1)} point-hours per day (${num(pick.hoursPerPoint, 1)} h per point); ${num(pick.turnAway * 100, 0)} % turned away</dd>
+      <dt>Energy</dt><dd>${num(pick.kwhPerDay, 0)} kWh per day in ${calendarYear(1)}</dd>
+      <dt>Sales / energy cost</dt><dd>${euro(pick.sales)} / ${euro(pick.energyCost)} in ${calendarYear(1)}</dd>
+      <dt>Running cost</dt><dd>${euro(pick.running)} per year</dd>
     </dl>
-    <p class="hint flush">Estimates from the cost table (decision record v2 §9); the predicted usage comes from the random forest.</p>
-    ${dropped}${capped}${yearTable}
+    ${ceiling}${capped}${pairTable(pick)}${lifetimeTable(pick)}
+    <p class="hint flush">Estimates from the cost table (decision record v2 §9) and the Erlang sizing (optimizer_v1 §4); the predicted usage comes from the random forest.</p>
     <dl class="pick-facts">
       <dt>Type <button class="info" type="button" data-info="dc_reason">i</button></dt><dd>${escapeHtml(reasonText(pick))}</dd>
       <dt>Nearby</dt><dd>${num(row[C.col.residents_1km])} residents within 1 km · ${num(row[C.col.destinations_500m])} destinations within 500 m</dd>
@@ -947,11 +989,12 @@ function renderResults() {
     const share = res.budget > 0 ? Math.min(100, (res.used / res.budget) * 100) : 0;
     const points = res.picks.reduce((sum, p) => sum + p.points, 0);
     const profit = res.picks.reduce((sum, p) => sum + p.profit, 0);
+    const lifetime = res.picks.reduce((sum, p) => sum + p.npv, 0);
     return `<div class="summary-card ${type.toLowerCase()}">
       <div class="summary-top"><strong>${type} · ${res.picks.length} site${res.picks.length === 1 ? "" : "s"}, ${points} points</strong><span>${euro(res.used)}</span></div>
       <div class="bar" role="img" aria-label="${num(share, 0)} % of the ${type} budget used"><span style="width:${share}%"></span></div>
       <div class="summary-sub">Budget ${euro(res.budget)} · used ${euro(res.used)} · left ${euro(res.budget - res.used)}</div>
-      <div class="summary-sub">Picks: <b>${res.picks.length}</b> · total annual profit <b>${euro(profit)}</b></div>
+      <div class="summary-sub">Lifetime profit <b>${euro(lifetime)}</b> · on average <b>${euro(profit)}</b> per year</div>
       <div class="summary-sub">Profitable candidates in the area: <b>${num(res.profitable)}</b> of ${num(res.inArea)}</div>
       ${res.nearExisting > 0 ? `<div class="summary-sub">Not eligible: ${num(res.nearExisting)} candidates within ${num(state.existing[type])} m of an existing ${type} station</div>` : ""}
       ${res.inArea === 0 ? `<div class="summary-sub">No eligible ${type} candidates in the area.</div>` :
@@ -981,7 +1024,7 @@ function renderResults() {
         <span class="pick-what">
           <span class="pick-hours">${pick.hoursPerPoint.toFixed(1)} h</span>
           ${pick.low ? '<span class="tag-low" title="Low confidence">low conf.</span>' : ""}
-          <span class="pick-where">${escapeHtml(placeLabel(pick))}<br>profit ${euro(pick.profit)} / yr · payback ${paybackText(pick.payback)}</span>
+          <span class="pick-where">${escapeHtml(placeLabel(pick))}<br>lifetime ${euro(pick.npv)} · ${euro(pick.profit)} / yr · payback ${paybackText(pick.payback)}</span>
         </span>
         <span class="pick-points"><input type="number" min="1" max="40" step="1" value="${pick.points}" class="${pick.override ? "is-override" : ""}" aria-label="Points at pick ${rank + 1}" data-points="${pick.id}"></span>
         <span class="pick-cost">${euro(pick.investment)}</span>
@@ -1003,9 +1046,9 @@ function renderNear(res) {
     <ol class="near-list">${near.map((pick) => `
       <li class="near-item${state.active === pick.id ? " is-active" : ""}" data-id="${pick.id}" role="button" tabindex="0">
         <span class="near-town">${escapeHtml(gemName(pick.i))}${pick.low ? ' <span class="tag-low" title="Low confidence">low conf.</span>' : ""}</span>
-        <span class="near-gap">${pick.profit > 0 ? "profitable, blocked by spacing or budget"
+        <span class="near-gap">${pick.npv > 0 ? "profitable, blocked by spacing or budget"
           : Number.isFinite(pick.neededPerPoint) ? `${num(pick.hoursPerPoint, 1)} of ${num(pick.neededPerPoint, 1)} h needed · ${num(pick.shortfall * 100, 0)} % short` : "price below energy cost"}</span>
-        <span class="near-profit">${euro(pick.profit)} / yr</span>
+        <span class="near-profit">${euro(pick.npv)} lifetime</span>
       </li>
       ${state.active === pick.id ? `<li class="pick-detail near-detail">${pickInfoHtml(pick)}</li>` : ""}`).join("")}</ol>`;
 }

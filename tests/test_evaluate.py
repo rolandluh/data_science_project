@@ -74,3 +74,29 @@ def test_rule_e_flags_when_not_better():
                     "knn": {**good, "spearman": 0.6, "auc_top20": 0.7}}}
     flags = E.rule_e(table, "Test")
     assert len(flags) == 1 and "Spearman" in flags[0]
+
+
+# --- Backtest of the pick rule (optimizer_v1 §8) ---
+def test_spaced_picks_keeps_spacing_and_count():
+    xy = np.array([[0, 0], [100, 0], [600, 0], [1200, 0], [1250, 0]], float)
+    assert E.spaced_picks(range(5), xy, 500, 10) == [0, 2, 3]
+    assert E.spaced_picks(range(5), xy, 500, 2) == [0, 2]
+    assert E.spaced_picks([4, 3, 2, 1, 0], xy, 500, 10) == [4, 2, 1]  # 3 is 50 m from 4; 1 is exactly 500 m from 2
+
+
+def test_backtest_perfect_model_beats_random():
+    flat = [1 / 24] * 24
+    profile = {"day_weights": {"weekday": 5 / 7, "weekend": 2 / 7}, "profiles": {c: {"weekday": flat, "weekend": flat} for c in ("AC", "DC")}}
+    rng = np.random.default_rng(0)
+    n = 60
+    occ = rng.uniform(0.02, 0.4, n)
+    test = pd.DataFrame({"cls": "AC", "x": np.arange(n) * 1000.0, "y_coord": 0.0, "y": occ, P.MAIN_VARIANT: occ,
+                         "knn": 0.42 - occ, "supply_gap": rng.random(n)})
+    bt = E.backtest(test, profile, draws=20)
+    rows = bt["AC"]["rows"]
+    assert bt["AC"]["k"] == math.ceil(P.TOP_SHARE * n)
+    model, rnd = rows["model (pick rule)"], rows["random (mean of 20)"]
+    assert model["picks"] == bt["AC"]["k"]
+    assert model["mean_occupancy"] > rnd["mean_occupancy"] > rows["nearest neighbours"]["mean_occupancy"]
+    assert model["mean_lifetime_profit"] >= rows["all test sites"]["mean_lifetime_profit"]
+    assert "DC" not in bt

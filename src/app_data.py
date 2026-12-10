@@ -6,10 +6,11 @@ Same {columns, rows} layout and meta block as the former mock-up files (mockup/R
 every file is in app/README.md. Each save_*() skips if its output exists and matches APP_DATA_VERSION.
 Nothing here is synthetic: meta.synthetic is empty in every file.
 
-Future years (v1 §9): district factors need the StandortTOOL public-demand figures per Kreis. They could not be
-downloaded automatically (9 Dec 2026). If `data/raw/standorttool_kreise.csv` is added by hand (columns: ags,
-demand_2026, demand_2030, demand_2035; semicolon or comma separated), the factors are computed; without it
-scenarios.json has no years and the page hides them.
+Demand growth (lifetime version, optimizer_v1 §4 and §7): district factors need the StandortTOOL public-demand figures
+per Kreis. They could not be downloaded automatically (9 Dec 2026). If `data/raw/standorttool_kreise.csv` is added by
+hand (columns: ags, demand_2026, demand_2030, demand_2035; semicolon or comma separated), the factors are computed
+(optimize.kreis_factors) and the page grows each site's demand with its Kreis factor; without it scenarios.json has no
+factors and the page uses the flat rate params.GROWTH_PER_YEAR (editable on the page).
 """
 import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
 import json
@@ -19,14 +20,17 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+import extract_profile as XP
 import features as F
 import optimize as O
 import params as P
 
 OUT = P.APP_DATA_DIR
-APP_DATA_VERSION = 3  # bump when a file's content or schema changes; the page refuses older files
+APP_DATA_VERSION = 4  # bump when a file's content or schema changes; the page refuses older files
 # 2 (9 Dec 2026): candidates.json gets the municipality (gemeinde) of every candidate
-STANDORTTOOL_CSV = P.RAW / "standorttool_kreise.csv"
+# 3 (9 Dec 2026): candidates.json gets existing_m (minimum distance to existing stations)
+# 4 (10 Dec 2026): Erlang sizing over the lifetime: candidates.json gets demand and sat, sizing.json holds the hourly
+#   profiles (no target levels), defaults.json gets growth, scenarios.json drops occ_cap
 VG250_TOWNS = "vg250_01-01.geo84.shape.ebenen/vg250_ebenen_0101/VG250_GEM.shp"
 FULL_HOUR = 0.999  # overused-stations layer: an hour with every point busy (as in the mock-up)
 OVERUSED_PERCENTILE = 0.75  # overused = share of full days above today's 75th percentile of the class (as in the mock-up)
@@ -111,13 +115,18 @@ def save_candidates(kreise, out=OUT / "candidates.json"):
     poi = df[[f"poi_{c}_500m" for c in P.POI_CATEGORIES]].sum(axis=1)
     towns, town_of = municipalities(df)
     existing = F.same_class_station_m(df["lat"], df["lon"], df["cls"] == "DC")  # existing-station spacing rule
+    profile = XP.load_profile()
+    demand, sat = np.zeros(len(df)), np.zeros(len(df), bool)
+    for cls in ("AC", "DC"):  # offered demand behind the predicted served occupancy (optimizer_v1 §4, step 4)
+        mask = (df["cls"] == cls).to_numpy()
+        demand[mask], sat[mask] = O.offered_demand(df.loc[mask, "occ"].to_numpy(), O.hour_slots(profile, cls))
     kreis_index = {ags: i for i, ags in enumerate(kreise["AGS"])}
     m = model_meta()
     rows = [[int(r.cand_id), round(float(r.lat), 5), round(float(r.lon), 5), kreis_index[r.kreis], r.cls, round(float(r.occ), 4),
              int(r.low_conf), int(r.feed_m), int(r.out_of_range), r.dc_reason, int(round(r.residents_1km)), int(p),
              int(round(r.dist_major_road_m)), int(round(r.dist_station_m)), text(r.parking), text(r.source), int(g),
-             int(round(e))]
-            for r, p, g, e in zip(df.itertuples(index=False), poi, town_of, existing)]
+             int(round(e)), round(float(d), 3), int(s)]
+            for r, p, g, e, d, s in zip(df.itertuples(index=False), poi, town_of, existing, demand, sat)]
     write_json(out, {
         "meta": meta("model/candidate_predictions.parquet (src/predict.py), candidates.parquet, candidate_features.parquet",
                      excluded_access=sorted(P.EXCLUDED_ACCESS),
@@ -129,7 +138,7 @@ def save_candidates(kreise, out=OUT / "candidates.json"):
         "gemeinden": towns,  # index = row.gemeinde
         "columns": ["id", "lat", "lon", "kreis", "type", "occ", "low_conf", "feed_m", "out_of_range", "dc_reason",
                     "residents_1km", "destinations_500m", "major_road_m", "station_m", "parking", "source", "gemeinde",
-                    "existing_m"],
+                    "existing_m", "demand", "sat"],
         "rows": rows,
     })
 
@@ -190,47 +199,25 @@ def save_overused(out=OUT / "overused.json"):
 
 
 def save_sizing(out=OUT / "sizing.json"):
-    """v2 §5: target utilization per level and class (percentiles of today's site occupancy), cap."""
+    """optimizer_v1 §4: hourly profiles of the Erlang sizing, saturation share, size cap."""
     if skip(out):
         return
-    m = model_meta()
-    write_json(out, {"meta": meta("model/model_meta.json (occupancy percentiles of the site table)"),
-                     "reference_points": O.REFERENCE_POINTS, "levels": P.TARGET_LEVELS, "default_level": P.DEFAULT_LEVEL,
-                     "u_target": {lvl: O.target_utilization(m, lvl) for lvl in P.TARGET_LEVELS},
-                     "max_points": P.MAX_POINTS})
-
-
-def supply_trend():
-    register = json.load(open(F._require(P.PROCESSED / "ladesaeulen.json"), encoding="utf-8"))
-    frame = pd.DataFrame(register["rows"], columns=register["columns"])
-    year = pd.to_datetime(frame["Inbetriebnahmedatum"], format="%d.%m.%Y", errors="coerce").dt.year
-    points = pd.to_numeric(frame["Anzahl Ladepunkte"], errors="coerce").fillna(0)
-    per_year = points.groupby(year).sum()
-    return {"points_today": int(points.sum()), "added_per_year": int(round(per_year.reindex(P.SUPPLY_TREND_YEARS).mean())),
-            "trend_years": P.SUPPLY_TREND_YEARS}
+    profile = XP.load_profile()
+    write_json(out, {"meta": meta(f"{P.PROFILE_OUT.name} (src/extract_profile.py)", profile=profile["meta"]),
+                     "reference_points": O.REFERENCE_POINTS, "saturation_share": P.SATURATION_SHARE,
+                     "day_weights": profile["day_weights"], "profiles": profile["profiles"], "max_points": P.MAX_POINTS})
 
 
 def save_scenarios(kreise, out=OUT / "scenarios.json"):
+    """Kreis demand growth factors for 2030 / 2035 (empty without data/raw/standorttool_kreise.csv)."""
     if skip(out):
         return
-    m = model_meta()
-    caps = {c: m["occupancy_percentiles"][c][str(P.SCENARIO_CAP_Q)] for c in ("AC", "DC")}
-    supply = supply_trend()
-    years, factors, note = [], {}, "StandortTOOL district figures not available; add data/raw/standorttool_kreise.csv"
-    if STANDORTTOOL_CSV.exists():
-        st = pd.read_csv(STANDORTTOOL_CSV, sep=None, engine="python", dtype={"ags": str})
-        st["ags"] = st["ags"].str.zfill(5)
-        missing = set(kreise["AGS"]) - set(st["ags"])
-        if missing:
-            raise ValueError(f"{STANDORTTOOL_CSV} lacks {len(missing)} BW Kreise, e.g. {sorted(missing)[:3]}")
-        years = list(P.SCENARIO_YEARS)
-        for r in st.itertuples(index=False):
-            supply_growth = {y: (supply["points_today"] + supply["added_per_year"] * (y - 2026)) / supply["points_today"] for y in years}
-            factors[r.ags] = {str(y): round(float(getattr(r, f"demand_{y}") / r.demand_2026 / supply_growth[y]), 3) for y in years}
-        note = "(StandortTOOL public demand year Y / 2026) / (BW charging points year Y / 2026), per Kreis"
-    write_json(out, {"meta": meta("data/raw/standorttool_kreise.csv (if present); supply trend from ladesaeulen.json",
-                                  factor_definition=note, occ_cap_percentile=P.SCENARIO_CAP_Q),
-                     "years": years, "occ_cap": caps, "supply": supply, "factors": factors})
+    factors = O.kreis_factors(kreise["AGS"]) or {}
+    note = ("(StandortTOOL public demand year Y / 2026) / (BW charging points year Y / 2026), per Kreis" if factors else
+            f"StandortTOOL district figures not available; add {O.STANDORTTOOL_CSV} (until then the page grows demand "
+            f"by a flat rate per year)")
+    write_json(out, {"meta": meta(f"{O.STANDORTTOOL_CSV} (if present); supply trend from ladesaeulen.json", factor_definition=note),
+                     "years": list(P.SCENARIO_YEARS) if factors else [], "supply": O.supply_trend(), "factors": factors})
 
 
 def save_defaults(out=OUT / "defaults.json"):
@@ -244,6 +231,7 @@ def save_defaults(out=OUT / "defaults.json"):
         "spacing_m": P.SPACING_M,
         "existing_spacing_m": P.EXISTING_SPACING_M,
         "max_points": P.MAX_POINTS,
+        "growth": {"on": P.GROWTH_ON, "rate": P.GROWTH_PER_YEAR},
         "low_confidence_m": low_confidence_m(),
         "recheck": [],
         "notes": {"money": "net of VAT", "running_DC": "includes the demand charge, €16.52 per kW per year × 150 kW",

@@ -32,17 +32,17 @@ M, A = P.MODEL_DIR, P.APP_DATA_DIR
 
 # (name, script, what it does, generated outputs that --rebuild deletes; steps that always overwrite list none)
 STEPS = [
-    ("extract", "extract.py", "download raw data and build the processed files (incl. occupancy, traffic)", []),
+    ("extract", "extract.py", "download raw data and build the processed files (incl. occupancy, hourly profile, traffic)", []),
     ("prepare", "prepare.py", "site table, candidates, cells and their features",
      [M / f"{n}.parquet" for n in ("sites", "site_features", "candidates", "candidate_features", "cells", "cell_features")]),
     ("analyze", "analyze.py", "random forest: block cross-validation, new-site test, final models (~11 min)",
      [M / "cv_predictions.parquet", M / "cv_tuning.json", M / "newsite.parquet", M / "newsite_tuning.json",
       M / "model_meta.json", M / "rf_*.joblib"]),  # every model file, also of variants no longer in params.VARIANTS
-    ("evaluate", "evaluate.py", "baselines and metrics -> docs/results/metrics.md", []),
-    ("validate", "validate.py", "diagnostics and low-confidence distance -> docs/results/validation.md (~4 min)", []),
+    ("evaluate", "evaluate.py", "baselines, metrics and backtest of the pick rule -> docs/results/metrics.md, backtest.md", []),
+    ("validate", "validate.py", "diagnostics, low-confidence distance, Erlang calibration -> docs/results/validation.md (~4 min)", []),
     ("predict", "predict.py", "predictions for all candidates and cells",
      [M / "candidate_predictions.parquet", M / "cell_predictions.parquet"]),
-    ("optimize", "optimize.py", "economic sensitivity check -> docs/results/economic_sensitivity.md", []),
+    ("optimize", "optimize.py", "Erlang sizing and sensitivity of the picks -> docs/results/economic_sensitivity.md", []),
     ("app_data", "app_data.py", "browser data for the page -> data/processed/app/", [A / "*.json"]),
 ]
 NAMES = [s[0] for s in STEPS]
