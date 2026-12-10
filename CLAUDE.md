@@ -66,7 +66,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 
 ## Analysis phase (demand estimation → recommendation → spatial optimization)
 
-The pipeline and map exist; the model is the main open piece (see `todos.md`). Plan: `docs/analysis_plan.md`. Decision record: `notes and concepts/demand_estimation_v1.md` (reasoning in `Analysis Q&A.md`). Limits: `notes and concepts/demand_limitations_v1.md`. Optimizer: `optimization_ideas.md`, `optimization_limitations_v1.md`. User inputs: `user_input.md`. Inputs: `docs/model_inputs.md`. Literature: `literature/`.
+The pipeline and map exist; the model is the main open piece (see `todos.md`). Plan: `docs/analysis_plan.md`. Decision record: `notes and concepts/demand_estimation_v1.md` (reasoning in `Analysis Q&A.md`). Limits: `notes and concepts/demand_limitations_v1.md`. Optimizer (AC/DC rule, sizing, economics, selection): `notes and concepts/optimizer_v1.md` (reasoning for sizing: `sizing_options.md`, `archived/sizing_plan_A.md`). User inputs: `user_input.md`. Inputs: `docs/model_inputs.md`. Literature: `literature/`.
 
 ### Working rules
 

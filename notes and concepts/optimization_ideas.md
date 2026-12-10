@@ -1,5 +1,7 @@
 # Optimization ideas
 
+> **Superseded by `optimizer_v1.md`** (9 Dec 2026): its ideas are in §8 (validation) and §11 (future ideas) there. Kept for history.
+
 Improvements to the v1 optimizer (greedy by predicted point-hours per € budget and class, hard spacing between picks; objective in `demand_estimation_v1.md` §9). Ranked for our scope: 3 people, submission 22 Jan 2027. Start only once the demand model works. Current limits: `optimization_limitations_v1.md`.
 
 ## At a glance
