@@ -61,8 +61,11 @@ def _bw_flags(ids, geometries, bw):
     return dict.fromkeys(ids, False) | dict.fromkeys(inside, True)
 
 
-def _read_week(path, in_bw, meta, bw, snapshot_rows):
-    """BW status rows of one weekly file; updates the BW lookup, station metadata and feed timestamps."""
+def _read_week(path, in_bw, meta, bw, snapshot_rows, coords=None):
+    """BW status rows of one weekly file; updates the BW lookup, station metadata and feed timestamps.
+
+    If coords is a dict, it is also updated with the last WKT geometry seen per BW station.
+    """
     frames = []
     for batch in pq.ParquetFile(path).iter_batches(batch_size=2_000_000, columns=READ_COLUMNS):
         df = batch.to_pandas()
@@ -75,6 +78,8 @@ def _read_week(path, in_bw, meta, bw, snapshot_rows):
             in_bw.update(_bw_flags(new["id"], new["geometry"], bw))
         df = df[df["id"].map(in_bw)]
         meta.update(df.drop_duplicates("id", keep="last").set_index("id")[META].to_dict("index"))
+        if coords is not None:
+            coords.update(df.drop_duplicates("id", keep="last").set_index("id")["geometry"].to_dict())
         frames.append(df[["id", "datastore_updated_at", *COUNTS]])
     df = pd.concat(frames, ignore_index=True)
     stamps = df["datastore_updated_at"].unique()
@@ -88,11 +93,28 @@ def _seconds(values):
     return pd.to_datetime(values, utc=True).values.astype("datetime64[s]").astype(np.int64)
 
 
-def _hourly(rows, feed, outage_starts, delta_from, feed_end, final):
-    """Split each status interval at hour boundaries and sum its seconds per station and hour.
+def _feed_timeline(snapshot_rows, delta_from, final):
+    """Feed timestamps (s), outage starts, end of the counted feed and the delta switch (detected once)."""
+    snapshots = pd.Series(snapshot_rows)
+    snapshots.index = _seconds(pd.to_datetime(snapshots.index, format="ISO8601", utc=True))
+    snapshots = snapshots.groupby(level=0).sum().sort_index()
+    feed = snapshots.index.values
+    if delta_from == NO_END:
+        recent = snapshots.rolling(DELTA_WINDOW, min_periods=10).median().shift()
+        small = snapshots < DELTA_ROW_SHARE * recent
+        if small.any():
+            delta_from = int(snapshots.index[small.values.argmax()])
+            print(f"change-only deltas from {pd.Timestamp(delta_from, unit='s', tz='UTC').tz_convert(TZ)}")
+    outage_starts = feed[:-1][np.diff(feed) > OUTAGE_GAP.total_seconds()]
+    feed_end = feed[-1] + int(OUTAGE_TAIL.total_seconds()) if final else feed[-1]
+    return feed, outage_starts, feed_end, delta_from
 
-    Returns the hourly sums and the rows whose status may continue into the next file
-    (only when final is False; their time is counted when the next file is read).
+
+def _status_intervals(rows, feed, outage_starts, delta_from, feed_end, final):
+    """Start and end (s) of each status row under the hold, delta and outage rules.
+
+    Returns the rows sorted by station and time, start, end, and a mask of the rows whose status
+    may continue into the next file (only when final is False; they are read again with the next file).
     """
     rows = rows.sort_values(["id", "ts"]).reset_index(drop=True)
     same_next = rows["id"].eq(rows["id"].shift(-1)).values
@@ -111,12 +133,38 @@ def _hourly(rows, feed, outage_starts, delta_from, feed_end, final):
     else:
         # A station's last row whose hold reaches past the end of this file continues in the next file
         carry = ~same_next & (end > feed_end)
+    return rows, start, end, carry
 
+
+def iter_status_intervals(weeks, bw, in_bw, meta, coords=None, delta_from=NO_END):
+    """Read the weekly files in order and yield the status intervals of each file.
+
+    Yields (path, rows, start, end, carry, feed, delta_from). Rows flagged in carry are not finished:
+    they are read again together with the next file. delta_from can be given when the files read
+    do not contain the switch to change-only deltas (otherwise it is detected from the row counts).
+    """
+    snapshot_rows, carry_rows = {}, None
+    for i, path in enumerate(weeks):
+        final = i == len(weeks) - 1
+        rows = _read_week(path, in_bw, meta, bw, snapshot_rows, coords)
+        if carry_rows is not None:
+            rows = pd.concat([carry_rows, rows], ignore_index=True)
+        feed, outage_starts, feed_end, delta_from = _feed_timeline(snapshot_rows, delta_from, final)
+        rows, start, end, carry = _status_intervals(rows, feed, outage_starts, delta_from, feed_end, final)
+        carry_rows = rows[carry]
+        yield path, rows, start, end, carry, feed, delta_from
+
+
+def _hourly(rows, start, end, carry):
+    """Split each status interval at hour boundaries and sum its seconds per station and hour.
+
+    Takes the output of _status_intervals; carried rows are left out (their time is counted when the
+    next file is read). Returns the hourly sums.
+    """
     # Session starts: rises in the charging count between consecutive rows of a station
     rise = rows["charging"].diff().where(rows["id"].eq(rows["id"].shift())).clip(lower=0).fillna(0)
     starts = pd.DataFrame({"id": rows["id"], "hour": start // 3600 * 3600, "session_starts": rise.values})
 
-    carried = rows[carry]
     keep = (end > start) & ~carry
     start, end, rows = start[keep], end[keep], rows[keep].reset_index(drop=True)
 
@@ -137,7 +185,7 @@ def _hourly(rows, feed, outage_starts, delta_from, feed_end, final):
     out = out.groupby(["id", "hour"], as_index=False).sum()
     starts = starts.groupby(["id", "hour"], as_index=False)["session_starts"].sum()
     out = out.merge(starts, on=["id", "hour"], how="outer").fillna(0)
-    return out, carried
+    return out
 
 
 def _daily(hourly):
@@ -177,27 +225,13 @@ def save_daily_occupancy(weeks=None, out=OCC_DAILY_OUT):
     states = gpd.read_file(STATES_OUT)
     bw = states[states["AGS"] == "08"][["geometry"]].to_crs("EPSG:4326")
 
-    in_bw, meta, snapshot_rows = {}, {}, {}
-    delta_from = NO_END
-    carry_rows, carry_hours, days = None, None, []
-    for i, path in enumerate(weeks):
+    in_bw, meta = {}, {}
+    carry_hours, days = None, []
+    intervals = iter_status_intervals(weeks, bw, in_bw, meta)
+    for i, (path, rows, start, end, carry, feed, delta_from) in enumerate(intervals):
         final = i == len(weeks) - 1
-        rows = _read_week(path, in_bw, meta, bw, snapshot_rows)
-        if carry_rows is not None:
-            rows = pd.concat([carry_rows, rows], ignore_index=True)
-        snapshots = pd.Series(snapshot_rows)
-        snapshots.index = _seconds(pd.to_datetime(snapshots.index, format="ISO8601", utc=True))
-        snapshots = snapshots.groupby(level=0).sum().sort_index()
-        feed = snapshots.index.values
-        if delta_from == NO_END:
-            recent = snapshots.rolling(DELTA_WINDOW, min_periods=10).median().shift()
-            small = snapshots < DELTA_ROW_SHARE * recent
-            if small.any():
-                delta_from = int(snapshots.index[small.values.argmax()])
-                print(f"change-only deltas from {pd.Timestamp(delta_from, unit='s', tz='UTC').tz_convert(TZ)}")
-        outage_starts = feed[:-1][np.diff(feed) > OUTAGE_GAP.total_seconds()]
-        feed_end = feed[-1] + int(OUTAGE_TAIL.total_seconds()) if final else feed[-1]
-        hourly, carry_rows = _hourly(rows, feed, outage_starts, delta_from, feed_end, final)
+        carry_rows = rows[carry]
+        hourly = _hourly(rows, start, end, carry)
         if carry_hours is not None:
             hourly = pd.concat([carry_hours, hourly]).groupby(["id", "hour"], as_index=False).sum()
         # Days touched by carried rows are still open: their hours grow with the next file
