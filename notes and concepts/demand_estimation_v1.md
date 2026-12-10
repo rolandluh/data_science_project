@@ -4,6 +4,8 @@ What the first version of the demand model will be, where we are still unsure, a
 
 Status: **design, no code yet.** Nothing here is final until it moves into `docs/analysis_plan.md`.
 
+The optimizer (AC/DC rule, sizing, economics, selection, scenarios) is in `optimizer_v1.md`.
+
 **Legend**
 - ✅ **Decided:** agreed in the discussion.
 - ❓ **Uncertain:** a leaning or default exists, but it needs a check or a veto.
@@ -23,12 +25,10 @@ Each decision has a short *why* and, where relevant, *limits*.
 | Algorithm | RandomForest regressor on raw occupancy (feeds optimizer) | ✅ |
 | AC vs DC | One pooled model with power class as a feature | ✅ |
 | Features | Demographics, income, EV share, destinations (POIs), site type, roads (distances), competition, operator (6 groups), station age, power class | ✅ groups / ❓ exact list |
-| Power recommendation | Context rule: motorway, primary road, supermarket → DC; rest → AC | ✅ |
-| Sizing | Saturation rule: smallest point count whose site is full no more often than 3 in 4 of today's stations of its class (AC ≈ 31%, DC ≈ 5% of days with a fully occupied hour) | ✅ |
 | Bias handling | Operator as control; no reweighting; "Low confidence" warning | ✅ |
 | Validation | 2 km spatial block CV + baselines; combined new-site + later-months test; metrics per AC and DC | ✅ |
-| Hand-off to optimizer | Precomputed predictions as point-hours per day; saturation for sizing and as a map layer only | ✅ |
-| AC/DC split | Set by the user as separate AC and DC budgets (€); site counts follow from adjustable cost assumptions; optimizer ranks within each class, minimum spacing between picks | ✅ |
+| Hand-off to optimizer | Precomputed predictions (occupancy at 2 points) for candidates and cells | ✅ |
+| Optimizer, AC/DC rule, sizing, economics | See `optimizer_v1.md` | — |
 
 ---
 
@@ -43,15 +43,13 @@ Each decision has a short *why* and, where relevant, *limits*.
 - *Limits:* only demand where stations exist is observed. No StandortTOOL comparison in v1 (cut for time).
 
 ✅ **StandortTOOL's two demand types (en-route vs opportunity) are implicit in estimation and explicit in optimization.**
-- *Why:* we have no trip simulation, so features plus AC/DC type capture both patterns. In v1 the optimizer handles them through separate AC and DC budgets and a larger spacing distance for DC (§9).
+- *Why:* we have no trip simulation, so features plus AC/DC type capture both patterns. The optimizer handles them through separate AC and DC budgets and a larger spacing distance for DC (`optimizer_v1.md` §1).
 
 ✅ **Primary user is a CPO (usage maximization). Municipalities are secondary.**
 - *Why:* this is the presentation framing. Profit becomes usage, which becomes demand, because there's no revenue data.
 - *Limits:* "profit" is really usage. Accessibility needs a separate optimizer mode (later).
 
-✅ **The CPO sets a budget (€) for AC and one for DC; the tool picks where, and how many sites fit.**
-- *Why:* the AC/DC mix is a business strategy decision (capital, grid connections, target customers), and CPOs tend to specialise: our operator groups separate fast-charging networks from city and regional AC operators (§4). We have no cost or revenue data to make that choice for them. Occupancy is also not comparable between AC and DC (§3), so a single ranking would favour AC.
-- *Limits:* the tool doesn't say whether AC or DC pays off better. That needs cost and revenue data, not only costs per site.
+✅ **The CPO sets separate AC and DC budgets (€)** (`optimizer_v1.md` §1). For the demand model this means AC and DC are never ranked against each other, so occupancy needn't be comparable between classes (§3).
 
 ---
 
@@ -103,9 +101,9 @@ Each decision has a short *why* and, where relevant, *limits*.
 - *Limits:* high-occupancy sites dominate the squared-error splits. Re-test log1p and logit with the final features (§12).
 
 ✅ **Only the mean is modelled. No separate peak-occupancy model.**
-- *Why:* peak occupancy is heavily censored and depends on point count. Its information enters through sizing (§5) and the "overused stations" map layer (§9).
+- *Why:* peak occupancy is heavily censored and depends on point count. Censoring is corrected in sizing (Erlang inversion, `optimizer_v1.md` §4); saturation is shown as the "overused stations" map layer (`optimizer_v1.md` §2).
 
-✅ **Energy (kWh) is not a target.** It is a documented conversion after prediction: occupancy × points × assumed kW per class.
+✅ **Energy (kWh) is not a target.** It is a documented conversion after prediction: occupancy × points × assumed kW per class; it feeds revenue (`optimizer_v1.md` §5).
 - *Why:* it isn't observed, and as a target the model would mostly learn installed power (spurious accuracy).
 
 ✅ **Session starts are not used.**
@@ -149,9 +147,9 @@ Each decision has a short *why* and, where relevant, *limits*.
 - *Limits:* Galili reports that a quantile transform can slightly improve interpolation between training values. Ignored in v1.
 
 ✅ **Power class (AC/DC) is a feature.**
-- *Why:* the model is pooled, so power class is how it separates AC from DC usage patterns. Candidates get it from the AC/DC rule (§6).
+- *Why:* the model is pooled, so power class is how it separates AC from DC usage patterns. Candidates get it from the AC/DC rule (`optimizer_v1.md` §3).
 
-✅ **Competition goes in as features (estimation) *and* is handled in the optimizer.**
+✅ **Competition goes in as features (estimation) *and* is handled in the optimizer (spacing rule, `optimizer_v1.md` §6).**
 - *Why:* features give the marginal value of one new station. The optimizer must not double-count demand shared between nearby picks.
 - *Limits:* supply is endogenous, so its effects aren't causal and extreme counterfactuals are unreliable.
 
@@ -174,7 +172,7 @@ Each decision has a short *why* and, where relevant, *limits*.
 
 ---
 
-## 5. Models and sizing
+## 5. Models
 
 ✅ **One RandomForest regressor on raw occupancy (feeds the optimizer). No separate top-20% classifier.**
 - *Why:* the optimizer needs magnitudes (additive weights, sizing), which a class probability can't give. Sorting the regressor's predictions already gives a top-20% list, so its top-20% AUC is the link to Weekx without a second model. Weekx's case against continuous models rests mostly on small samples; we have about 10× more stations.
@@ -191,35 +189,13 @@ Each decision has a short *why* and, where relevant, *limits*.
 - *Limits:* DC is sparse (about 1,100 sites, fewer in CV folds), so expect shallow trees and noisy estimates.
 
 ✅ **Number of points is not learned; a site's own point count is not a feature.**
-- *Why:* operators choose point counts where they expect demand (endogenous), so the count would mostly tell the model what the operator expected.
-
-✅ **Sizing: saturation rule.**
-1. The prediction for a candidate is read as occupancy at the reference size of 2 points (median of sites opened 2025–26, AC and DC, after the 50 m merge).
-2. Convert to site demand in point-hours per day: occupancy × 2 × 24.
-3. Spread it over n = 2, 4, 6, … points (occupancy at n points = occupancy × 2 / n).
-4. Choose the smallest n whose expected share of "full" days is ≤ the target of its class. **Full day** = the day's busiest hour had every point occupied for the whole hour (`peak_hour_occupancy` = 100% in the daily file). **Target** = the 75th percentile of today's stations of the same class: AC ≈ 31%, DC ≈ 5% of days (stations with ≥ 14 valid days). The expected share comes from a lookup table built from existing stations: median share of full days by power class, point-count class and mean-occupancy bin.
-5. Cap at a maximum (parameter, e.g. 8 AC / 12 DC). The user can override the result.
-6. The target percentile is a user setting (23 Nov 2026): Comfortable / Standard / Lean = 50th / 75th / 90th percentile of today's stations of the class; Standard (75th) is the default described above.
-- *Why:* it answers "how many points?" with data we have, and it uses the peak / saturation information. It is easy to explain: "a new site should be full no more often than 3 in 4 of today's stations of its type." Data: 2-point AC sites at 15–20% mean occupancy have a full hour on 25% of days, at 20–25% on 38%; 4-point DC sites are rarely full.
-- *Why a full hour:* it is the finest level in the processed daily data (one peak-hour value per day), and it is unambiguous: anyone arriving in that hour found no free point.
-- *Why per class and anchored to today:* a single 25% target was judgement; today only 5% of DC stations are that full (median AC station: 10% of days, median DC: 1%), and DC drivers are mid-trip and less willing to wait. Anchoring to today's 75th percentile gives each class the service level of today's typical stations.
-- *Sensitivity check (passed):* defining a full day as busiest hour ≥ 90% occupied instead (targets then AC ≈ 37%, DC ≈ 9%) changes the recommended size for 18 of 5,134 AC and 3 of 1,457 DC stations, each by 2 points; mean size 2.54 vs 2.55 (AC), 2.94 vs 2.95 (DC). Check run on today's stations with their own demand as input; the target is re-anchored for each definition, which is part of why the result is stable.
-- *Limits:* see M7 in `demand_limitations_v1.md`. A queueing (Erlang) model is postponed (§12).
-- *Effort:* about 1 day, no new dependency.
+- *Why:* operators choose point counts where they expect demand (endogenous), so the count would mostly tell the model what the operator expected. Size is an optimizer output (`optimizer_v1.md` §4).
 
 ---
 
-## 6. AC/DC recommendation (v1 rule)
+## 6. AC/DC recommendation
 
-✅ **A candidate at a motorway (services, rest area, junction), on a primary road, or at a supermarket / discounter → DC. Everything else → AC. No exact kW in v1.**
-- *Why:* transparent, easy to explain, and it follows StandortTOOL's en-route vs opportunity split.
-- *Tie-breakers (supermarkets):* a low apartment share nearby **and** an existing DC within X km → AC instead.
-- *Risk:* primary roads run through towns, so many urban sites may become DC. If that happens, restrict the rule to primary roads outside built-up areas, which needs the built-up area extract.
-- *Limits:* it's a rule, not learned. The tie-breaker thresholds (X km, apartment share) are still open (§10).
-
-✅ **Scoring every candidate as both AC and DC is postponed (§12); v1 keeps the rule.**
-- *Why:* with user-set budgets (§1, §9) no common AC/DC scale is needed any more, but the rule is simpler for v1. The pooled model makes it easy later (vary the power input).
-- *Limits:* the DC budget can only pick motorway, primary-road and supermarket spots, so DC hubs elsewhere (e.g. in town centres) are never found.
+Moved to `optimizer_v1.md` §3.
 
 ---
 
@@ -238,7 +214,7 @@ Each decision has a short *why* and, where relevant, *limits*.
 - *Why:* it makes the selection bias visible to the user.
 
 ✅ **Censoring is documented for the mean target. No Tobit model.**
-- *Why:* censoring is mild for the mean, and tree models don't need a parametric fix. Peak-related censoring is handled through sizing (§5).
+- *Why:* censoring is mild for the mean, and tree models don't need a parametric fix. Drivers turned away at full sites are added back in sizing (Erlang inversion, `optimizer_v1.md` §4).
 
 ---
 
@@ -278,34 +254,12 @@ Each decision has a short *why* and, where relevant, *limits*.
 
 ## 9. Hand-off to the optimizer
 
-✅ **Demand weight = predicted site demand in point-hours per day** (occupancy × 2 reference points × 24, as in §5 step 2) at candidate sites only. The 500 m cell predictions are a map layer, labelled as expected usage of a typical station there, not as demand, and are not an optimizer input.
-
-✅ **Separate AC and DC budgets in euros, set by the user (§1).** Each pick costs its site cost from cost assumptions per class (per-site costs such as the grid connection, plus per-point costs × points from sizing, §5); the user can adjust the assumptions. The optimizer picks the best AC sites and the best DC sites until their own budget is used; AC and DC are never ranked against each other.
-- *Why:* point-hours are not comparable across classes (an overnight AC car collects many hours but little energy), and comparing them on kWh would hinge on assumed charging power and costs, not on the model. A monetary budget matches how a CPO plans.
-- *Limits:* picking by point-hours doesn't maximize usage per euro: one expensive large site can use budget that two cheaper sites would use better. Cost values are still to be researched (cost list: `todos.md`).
-
-✅ **Optimizer objective (per power class):** maximize the total predicted site demand of the picked candidates, in point-hours per day (§9 demand weight), subject to (1) the sum of their site costs staying within the class's € budget and (2) no two picks of the same class lying closer than the class's minimum spacing distance.
-- *Why:* states what the greedy selection is trying to achieve, so results can be compared across strategies, baselines and parameter settings.
-- *Limits:* the greedy rule below approximates this objective; it doesn't guarantee the optimum. The objective counts usage, not revenue or profit.
-
-✅ **Spacing rule between picks:** greedy selection by predicted point-hours; a candidate is skipped if it lies within a minimum distance of an earlier pick of the same power class. One distance parameter per class (larger for DC), tested at a few values.
-- *Why:* candidate scores are independent, so without it three spots 100 m apart could all be picked and double-count the same demand (§4). Simple and explainable; nearby existing stations are already handled by the competition features.
-- *Limits:* a hard cutoff is crude, and the distances are judgement. A distance-decay rule is the planned replacement (§12).
+✅ **Output = predicted mean occupancy per point at the reference size of 2 points** (median of sites opened 2025–26, AC and DC, after the 50 m merge), at candidate sites and 500 m cells. It is served demand; everything after it (AC/DC rule, sizing with the Erlang correction, economics, selection, scenarios) is in `optimizer_v1.md`.
 
 ✅ **Predictions are precomputed in the pipeline** for all public parking candidates (~117k) and 500 m cells (~49k), saved to `data/processed/`; the app only reads them. One shared feature function for training sites, candidates and cells. Cells get explicit defaults for site attributes; operator is marginalized; road distances via geopandas (EPSG:25832).
 - *Why:* one place for the logic and a fast app. File size is small: ~166k rows × a few prediction columns is roughly 10–20 MB (estimate), less than the combined parking layer already served (93 MB). Features go to Parquet, not to the app.
 
-✅ **Saturation (share of days with a fully occupied hour) is used for sizing new sites (§5) and shown as the "overused stations" map layer. It is not an optimizer input.**
-- *Why:* it exists only for feed stations, which favour big networks, so as "unmet demand" it would pull picks toward big-network areas; areas of small operators would look unsaturated only because we can't see them. There is also no clean conversion from "full on X% of days" to point-hours.
-- *Limits:* congestion at existing stations doesn't raise a nearby candidate's score directly; the competition features cover nearby supply only.
-
-✅ **Future scenarios: 2030 and 2035 are shown per site for the business case; they are not an input** (changed 23 Nov 2026 after the concept mock-up; before: a year switch that re-ran sizing, costs and the optimizer). Picks, sizing and site costs use today's prediction only. Each recommended site shows its demand today, in 2030 and in 2035. Factor per Kreis = (StandortTOOL public demand in year Y ÷ 2026, Referenzszenario, dashboard download) ÷ (BW charging points in year Y ÷ 2026). Supply grows linearly by the 2023–25 average of points added per year from the register (~5,900 per year in BW). Site point-hours × factor, capped at the highest observed occupancy, spread over the recommended points (mock-up: cap = 99th percentile, since the maximum is 100 %).
-- *Why:* our model can't forecast; NOW's demand rests on sales forecasts and a per-Kreis ramp-up we can't build. Supply additions have been roughly flat since 2022 while percentage growth fell (60% → 18%), so a linear trend fits better than compounding (2035: ×2.6 instead of ×4.4).
-- *Limits:* a scenario, not a forecast; the factor is the same for all sites in a Kreis; NOW's figures are being updated (Nov 2026); the register lacks closed points and recent months; usage behaviour is assumed to stay as in 2026. 2035 is labelled long-term.
-
-✅ **One optimizer mode first (usage maximization). Accessibility and hybrid (λ slider) later.** Objective weights are a parameter.
-
-✅ **Energy and returns are not shown in v1** (changed 23 Nov 2026 after the concept mock-up; before: shown per site as labelled estimates). They would rest on assumed charging power, prices and running costs rather than on the model. The cost assumptions (cost list: `todos.md`) still decide site costs and how many sites fit each budget.
+✅ **The 500 m cell predictions are a map layer**, labelled as expected usage of a typical station there, not as demand, and are not an optimizer input.
 
 ---
 
@@ -318,8 +272,6 @@ Each decision has a short *why* and, where relevant, *limits*.
 | Batch-registered / company / dealer sites | Flag, run with and without | Check whether they are public |
 | 923 feed stations with no register match | Keep in CV, exclude from the new-site test | How many have early first-seen dates |
 | Sample weights by valid days (√days) | ✅ Yes, decided 9 Dec 2026 (v2 §5) | CV comparison |
-| Tie-breaker thresholds for supermarkets | X km to the nearest DC, apartment share | Look at the distributions, set as parameters |
-| Primary-road rule restriction | Unrestricted first | Share of urban sites that become DC |
 | Zensus file resolution | 100 m hoped | Inspect after download |
 | Discounter tagging in OSM | `shop=supermarket` + brand | Inspect extract |
 | Feature list and preprocessing | Frozen v1 list from data on disk (including re-extracts from the local OSM file, §4) plus the Zensus downloads; one disc buffer per group as in §4; no correlation pruning; NaN only for "not published", 0 for "none present"; one shared feature function for sites, candidates and cells; unit test for train / score consistency (default, veto welcome) | Veto, or problems in the consistency test |
@@ -335,14 +287,13 @@ Each decision has a short *why* and, where relevant, *limits*.
 
 ## 12. Postponed (current list; `Analysis Q&A.md` → Future additions is an older version)
 
-- **Model:** separate AC and DC models (vs pooled); HistGradientBoosting comparison against RF; log1p and logit target test with the final features; finer power classes (AC / 50–149 kW / HPC); panel model (site × day); register-based operator mix for marginalizing (operator groups of BW stations opened 2025–26 in the register, which matches "built the way stations are built today"; needs a register ↔ feed operator name-mapping table, e.g. "Albwerk Elektro- und Kommunikationstechnik GmbH" vs "Albwerk"; register-only operators fall into "other", the group the model knows worst; report top-k overlap between feed mix and register mix).
-- **AC/DC and sizing:** score every candidate as both AC and DC (one extra prediction column); each budget picks from its own column, a spot can't be picked twice, and the context rule (§6) becomes a default or filter. DC predictions at residential spots will often get the low-confidence flag. Queueing (Erlang) sizing model.
+- **Model:** separate AC and DC models (vs pooled); HistGradientBoosting comparison against RF; superlerner (inform yourself first)?; log1p and logit target test with the final features; finer power classes (AC / 50–149 kW / HPC); panel model (site × day); register-based operator mix for marginalizing (operator groups of BW stations opened 2025–26 in the register, which matches "built the way stations are built today"; needs a register ↔ feed operator name-mapping table, e.g. "Albwerk Elektro- und Kommunikationstechnik GmbH" vs "Albwerk"; register-only operators fall into "other", the group the model knows worst; report top-k overlap between feed mix and register mix).
 - **Target:** daily window normalization: divide each station-day's occupancy by that day's mean over all stations of the same class (AC / DC), then average per site (about 1 h). Removes seasonal and network-wide shifts, so stations seen only in summer or only in spring become comparable; it also evens out holidays, weather and outage days, and makes the later-months test less dependent on the season it falls in.
 - **Validation and bias:** paired block-bootstrap confidence intervals for model minus each baseline (resample 2 km blocks, about 2 h); robustness test scoring test sites at the fixed candidate age of 1 year instead of their real age (the main tests use real age; fixed age matches how candidates are scored in the app); leave-one-Kreis-out stress test; weighted (inverse-probability) sensitivity run; Heckman-type correction; external validation data (Weekx-style user requests); cannibalization event study.
-- **Interpretation and scaling:** SHAP / feature-importance interpretation; usage archetypes; for the scenarios (§9): supply trend per Kreis (pulled toward the BW trend) and known future supply (Deutschlandnetz sites in planning or construction).
+- **Interpretation and scaling:** SHAP / feature-importance interpretation; usage archetypes.
 - **Features and targets:** saturation as its own target with hourly data; commuter and tourism features.
-- **Optimizer:** **high priority:** StandortTOOL-style decay rule replacing the hard spacing rule. After each pick, nearby candidates of the same class lose part of their score by distance ring, using StandortTOOL's factors (AC 80% / 20% / 0%, DC 50% / 30% / 20% for ≤ 60 s / 60–120 s / 120–300 s drive time; Methodikbericht §3.3.2, Table 8), with straight-line rings standing in for drive time. About half a day of work. Limits: StandortTOOL uses the factors to subtract supply from demand, not to discount usage, and the seconds-to-metres conversion is our assumption. Also: accessibility and hybrid modes.
-- **Concerns worth checking:** distance of the optimizer's picks to the nearest existing station. The "half within 511 m" in §7 covers all candidates, but the optimizer seeks gaps, so its picks likely lie further out, where the model is weaker. Check: report the picks' distance distribution and read their reliability off the error-vs-distance plot (about 1 h).
+- **Optimizer, AC/DC, sizing, scenarios:** see `optimizer_v1.md` §11.
+- **Outreach**
 
 ## 13. Cut from v1 (time)
 

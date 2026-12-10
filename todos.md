@@ -1,7 +1,7 @@
 # To-dos
 
 **Deadlines:** 25 Nov 2026 interim presentation · 22 Jan 2027 submission · 29 Jan 2027 final presentation.
-**Plan:** `notes and concepts/demand_estimation_v1.md` (§ = section there) and `demand_estimation_v2.md`. **Built so far:** `notes and concepts/implementation_log.md` (updated 9 Dec 2026). **Limits:** `notes and concepts/demand_limitations_v1.md`.
+**Plan:** `notes and concepts/demand_estimation_v1.md` with changes in `demand_estimation_v2.md` (§ = section there); optimizer: `notes and concepts/optimizer_v1.md` (opt. §). **Built so far:** `notes and concepts/implementation_log.md` (updated 9 Dec 2026). **Limits:** `notes and concepts/demand_limitations_v1.md`.
 
 ## P0: now
 
@@ -14,7 +14,8 @@
 - [x] Rerun `save_demand_gap_grid()`: `Wohnungen_nach_Gebaeudetyp_Groesse.zip` and `nachfrage_luecke_500m_bw.json` are missing on this machine (the supply-gap baseline needs them).
 - [ ] Download the Zensus 2022 grids: average age, ownership rate, household size, share 65+ and under 18, living space per person (optional: net rent). Check the resolution per file.
 - [ ] OSM re-extracts from the local PBF: rail stations and P+R (`park_ride=yes`); leisure and tourism POIs; local roads (secondary, tertiary, residential); fuel stations, fast food and restaurants along roads (DC context; not in the v1 feature list yet). Confirm discounters are tagged `shop=supermarket` with a brand.
-- [x] Cost list with sources → v2 §9 cost table, `src/params.py`. (the budgets depend on it): hardware and installation per AC point (11 / 22 kW) and DC point (50 / 150 kW / HPC), grid connection, civil works, annual O&M, subsidies. One parameter file, each value marked sourced or assumed.
+- [x] Cost list with sources → v2 §9 cost table, `src/params.py`. (the budgets depend on it): hardware and installation per AC point (11 / 22 kW) and DC point (50 / 150 kW / HPC), grid connection, civil works, annual O&M, subsidies. One parameter file, each value marked sourced or assumed. (opt. §5 holds the older 8 Dec table; the code uses the 9 Dec v2 §9 values. Still weak: CPO roaming fees.)
+- [ ] Hourly demand profile per class (AC / DC, weekday / weekend) from the weekly parquet files; same pass: virtual k-point curves at large sites for the Erlang calibration (opt. §4). Needs the full history data once.
 
 ## P1: site table and features (`src/prepare.py`)
 
@@ -35,18 +36,19 @@
 - [x] Error-vs-distance plot, which sets the "Low confidence" threshold. (Threshold done: 3 km; operator-type flag not done.) Also flag candidates near operator types absent from the feed.
 - [ ] Feed-vs-register diagnostic as an automated report: redo with full-year coordinates (weekly parquet files), per Kreis; check rural coverage and what the ≥ 14-day filter drops.
 - [ ] Sensitivity checks: block size. (Sizing target levels: done in `docs/results/economic_sensitivity.md`.)
-- [ ] Settle the open items in §10: ramp-up filter, batch sites, 923 unmatched stations, tie-breaker thresholds. (√days weights: decided yes, 9 Dec 2026.)
+- [ ] Settle the open items in §10: ramp-up filter, batch sites, 923 unmatched stations. Tie-breaker thresholds: opt. §10. (√days weights: decided yes, 9 Dec 2026.)
 - [ ] Moran's I on the residuals (§11).
 - [x] Decide where the optimizer runs → browser (`app/js/optimizer.js`), mirrored in `src/optimize.py`. (browser or `serve.py`) before app work starts.
 
 ## P2: hand-off, optimizer, map
 
 - [x] Sizing lookup table and saturation rule (§5). → replaced by the v2 target-utilization rule.
-- [x] AC/DC context rule (§6). Extract built-up areas only if the primary-road rule must be restricted.
+- [ ] Sizing: Erlang loss model, inversion and marginal-pair rule (opt. §4, decided 9 Dec 2026 on main; replaces the v2 target-utilization rule the code uses now); calibration against virtual k-point curves.
+- [x] AC/DC context rule (opt. §3). Extract built-up areas only if the primary-road rule must be restricted.
 - [x] Precompute predictions for parking candidates (~117k) and 500 m cells (~49k) into `data/processed/`.
-- [x] Greedy optimizer (deliberately simple): Plus minimum distance to existing stations (9 Dec 2026). area filter, separate AC and DC € budgets, spacing rule.
-- [x] Optimizer unit tests, built alongside: (`tests/test_optimize.py`; empty area not tested.) budget never exceeded, spacing respected, AC and DC kept apart, empty area handled.
-- [ ] Optimizer checks: sensitivity of the spacing between picks. (Picks' distance to the nearest station and the existing-station rule off / on: done in `docs/results/economic_sensitivity.md`.)
+- [x] Profit per candidate (opt. §5) and greedy optimizer by profit ÷ investment (deliberately simple): area filter, separate AC and DC € budgets, spacing rule (opt. §6). Plus minimum distance to existing stations (9 Dec 2026).
+- [x] Optimizer unit tests, built alongside: (`tests/test_optimize.py`; empty area not tested.) budget never exceeded, spacing respected, AC and DC kept apart, empty area handled. (Inversion returns served = predicted: open, comes with the Erlang sizing.)
+- [ ] Optimizer validation (opt. §8): backtest and sizing checks open; sensitivity of the spacing between picks open. (Where picks land, economic sensitivity and the existing-station rule off / on: done in `docs/results/economic_sensitivity.md`.)
 - [x] Value assumptions for the energy and returns display: delivered kW per class, price and energy cost per kWh, lifetime, discount rate.
 - [x] Map: recommendation layer with budget and cost controls, cell heatmap, overused-stations layer. → `app/`.
 - [ ] Usability check with non-technical users.
@@ -65,4 +67,4 @@
 - [ ] Find out why only about half of station-days are valid in weeks 25–26 and 29–31.
 - [ ] Update the VG250 boundaries (from 2020; municipal mergers may break joins).
 - [ ] Optimizer validation: compare greedy with an exact solver on a small area; check picks against sites built since.
-- [ ] Future additions: see §12 of the v1 record (includes the supply decay rule and usage per euro).
+- [ ] Future additions: §12 of the v1 record (demand model) and opt. §11 (optimizer: decay rule, accessibility mode, joint allocation).
