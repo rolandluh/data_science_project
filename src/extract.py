@@ -3,6 +3,7 @@ import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
 from functools import lru_cache
 from pathlib import Path
 import json
+import os
 import urllib.error
 import urllib.request
 import zipfile
@@ -24,8 +25,14 @@ OUT_PATH = Path("data/processed/kreise_bw.geojson")
 STATES_LAYER = "vg250_01-01.geo84.shape.ebenen/vg250_ebenen_0101/VG250_LAN.shp"
 STATES_OUT = Path("data/processed/laender.geojson")
 
-CHARGERS_URL = "https://data.bundesnetzagentur.de/Bundesnetzagentur/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/Ladesaeulenregister_BNetzA_2026-09-01.csv"
-CHARGERS_PATH = Path("data/raw/Ladesaeulenregister_BNetzA_2026-09-01.csv")
+# The register is republished every few weeks under a new dated file name. The scheduled server refresh
+# (src/refresh.py) finds the newest file on the Bundesnetzagentur download page and passes it in CHARGERS_URL;
+# without that variable the fixed release below is used, as before.
+CHARGERS_URL = os.environ.get(
+    "CHARGERS_URL",
+    "https://data.bundesnetzagentur.de/Bundesnetzagentur/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/Ladesaeulenregister_BNetzA_2026-09-01.csv",
+)
+CHARGERS_PATH = Path("data/raw") / CHARGERS_URL.rsplit("/", 1)[-1]
 CHARGERS_OUT = Path("data/processed/ladesaeulen.json")
 
 POP_URL = "https://www.destatis.de/static/DE/zensus/gitterdaten/Zensus2022_Bevoelkerungszahl.zip"

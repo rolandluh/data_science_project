@@ -1,0 +1,185 @@
+# Deployment: hosting the app on a server with automatic data refresh
+
+The recommender page (`app/`), the data explorer (`explorer/`) and the concept mock-up (`mockup/`) run on one rented
+Linux server (a virtual private server) in Docker containers. Every two months the server downloads the newest data on
+its own, scores the candidate sites again with the trained model, checks the result, replaces the data in the
+database and on the website, and deletes the old files. Nobody has to be logged in for this.
+
+Overview as a PDF with diagrams: `docs/deployment_workflow.pdf` (built by `python docs/make_deployment_pdf.py`).
+
+## What runs on the server
+
+| Container | Image | What it does |
+|---|---|---|
+| `web` | Caddy (web server) | Serves the pages and the data files of the release that is online; gets a certificate for a secure connection (HTTPS) automatically when a domain is set; passes the pages' error reports to `errorlog` |
+| `scheduler` | this project (`Dockerfile`) | Imports the team's data on the first start, then runs `src/refresh.py` about every two months |
+| `errorlog` | this project | `src/serve.py`: writes the pages' error reports to `logs/error.log` |
+| `db` | Postgres 17 | Holds every data file as a table (`src/load_database.py`); reachable only from the server itself |
+
+Data lives in Docker volumes, so code updates never touch it: `ev-data` (releases, static inputs, status),
+`ev-logs`, `pgdata` (database), `caddy-data` (certificates).
+
+```
+                         internet
+                            |
+                  web (Caddy, ports 80/443)
+        /app/  /explorer/  /mockup/    /data/processed/*.json   /status.json   /log-error
+           |                                  |                      |              |
+     code checkout                ev-data volume: current -> releases/<newest>     errorlog (serve.py)
+                                              ^
+                    scheduler (src/refresh.py) writes releases, switches "current", loads db (Postgres)
+```
+
+## Releases: how old data is replaced without breaking the site
+
+A **release** is one complete `data/processed` folder (plus the reports in `docs/results` and a `release.json`
+describing it) under `/data/releases/<date_time>/`. The website always serves `/data/current`, a link to one release.
+
+- A new release is built next to the one that is online; visitors never see half-finished files.
+- Only when every check passes is the link switched, in a single step.
+- The database is replaced the same way: the new tables are loaded into a separate schema (`ev_staging`) and swapped
+  in with one transaction (`load_database.py --replace-all`). Readers see the complete old or the complete new data.
+- After a successful refresh the downloaded raw files and all but the newest two releases are deleted
+  (`KEEP_RELEASES`). The previous release stays for a rollback.
+- If anything fails (download, pipeline step, check, database), the new release is deleted and the current one stays
+  online and untouched. The failure is written to `logs/error.log`, the refresh log and `refresh-status.json`, and
+  sent to `NOTIFY_URL` if set. The scheduler tries again the next night.
+- If a refresh is killed from outside (the server runs out of memory, the container restarts, the server
+  reboots), the scheduler notices at its next check: it deletes the unfinished release, records the run as
+  `interrupted` and reports it. The release online was never touched.
+
+## What is refreshed and what stays fixed
+
+| Data | Refreshed every two months? | Why |
+|---|---|---|
+| Charging register (Bundesnetzagentur) | Yes, when a newer file is published | The newest `Ladesaeulenregister_<date>.csv` is found on the official download page; existing stations lower the predictions of nearby candidates |
+| Supply gap layer | Yes, with the register | Uses the register |
+| MobiData BW parking, OpenStreetMap parking, combined parking | Yes | Candidate sites are public parking sites |
+| OpenStreetMap extract: roads, road points, places, substations, power lines | Yes | Features of candidates and cells |
+| Candidates, 500 m cells, their features, predictions, sizing, page files | Yes, rebuilt | They depend on the refreshed inputs |
+| Boundaries, Zensus 2022, electric car share, income, traffic counts | No | Published once or yearly; kept in `static-raw` |
+| **Training data**: daily occupancy, hourly profile, virtual sites, history snapshot | **No** | Built from the ~44 GB weekly history on a team computer (`src/extract_occupancy.py`, `src/extract_profile.py`) |
+| **Trained model**: `model/rf_*.joblib`, `model_meta.json`, training table, cross-validation results, `validation.json` | **No** (by default) | See below |
+
+### Why the trained model is kept
+
+The model learns from observed station occupancy. That history is not on the server, so retraining there would learn
+from exactly the same observations and could only change the result through the refreshed features of the training
+sites. Instead the refresh keeps the validated model and its training table byte for byte (checked with a fingerprint
+of every file) and scores the new candidates and cells with it. The model is changed on purpose only:
+
+- **New occupancy history from the team:** build the training data on the computer with the history, then import the
+  data folder (below). If the folder has no model, it is trained during the import.
+- **Retrain on the server:** `python src/refresh.py run --retrain`, or `RETRAIN_MODEL=true` in `.env` for every refresh.
+  The new model is published only if its spatial cross-validation rank correlation (Spearman) for AC and DC is at most
+  `RETRAIN_MAX_SPEARMAN_DROP` (0.05) below the current model's; otherwise the current model stays online.
+
+## Checks before a release goes online (`src/release_checks.py`)
+
+1. Every file the pages and the model need exists, and every JSON / GeoJSON file can be read.
+2. The page files have the data version `app/app.js` expects.
+3. No refreshed file lost more than 20 % of its rows against the current release (`MAX_ROW_DROP`), which catches a
+   broken or partial download.
+4. The stations of the new register lie in Baden-Württemberg (catches a changed file format).
+5. Every predicted occupancy is a number between 0 and 1.
+6. Training data and trained model are unchanged (unless retrained on purpose).
+7. The installed scikit-learn is the version the model was trained with (a saved forest can load differently).
+8. After a retraining: the new model ranks sites at least as well as the current one, within the tolerance.
+
+The results are stored in the release's `release.json` together with the register date, the time of every step, the
+package versions and a fingerprint of every frozen file.
+
+## First deployment
+
+**1. Rent a server.** Ubuntu 24.04, 4 processor cores, 8 GB memory, 80 GB disk is comfortable (for example Hetzner
+CX32 / CPX31, about 8 to 15 euros a month). The OpenStreetMap step needs a few GB of memory; the setup adds 4 GB swap.
+
+**2. Run the setup script** as root on the server. It installs Docker and a firewall (only SSH, HTTP and HTTPS open),
+clones the code, writes `.env` with a random database password and starts the containers:
+
+```bash
+ssh root@<server>
+curl -fsSL https://raw.githubusercontent.com/rolandluh/data_science_project/main/deploy/setup-server.sh -o setup.sh
+BRANCH=main bash setup.sh          # BRANCH=feature/deployment until the pull request is merged
+```
+
+If the repository is private, clone it with a read-only deploy key first (GitHub: repository -> Settings -> Deploy keys)
+and set `REPO_URL=git@github.com:rolandluh/data_science_project.git`.
+
+**3. Copy the team's data folder** to the server. It must contain the training data and, ideally, the trained model:
+`data/processed/` with `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet`, `historie_bw.geojson`,
+`auslastung_stundenprofil_bw.json`, `virtuelle_standorte_bw.parquet` and `model/`, plus `data/raw/` with the files
+added by hand (KBA grid, income, traffic counts, street parking). Leave out the weekly history:
+
+```bash
+# on the computer that has the data (Git Bash / Linux / macOS)
+rsync -av --exclude historie --exclude historie_parquet data/ root@<server>:/opt/ev-charging/seed/data/
+```
+
+The scheduler sees the folder within 15 minutes and imports it (or start it at once:
+`docker compose exec scheduler python src/refresh.py import /seed`). Missing layers are built, a missing model is
+trained, everything is checked, loaded into the database and put online.
+
+**4. Open the site:** `http://<server IP>/`. For a domain, point its DNS A record at the server, set
+`SITE_ADDRESS=ev.example.de` in `/opt/ev-charging/.env` and run `docker compose up -d`; Caddy gets the certificate.
+
+## Everyday commands (in `/opt/ev-charging` on the server)
+
+```bash
+docker compose ps                                              # containers and their health
+docker compose exec scheduler python src/refresh.py status     # releases, last result, next refresh
+docker compose exec scheduler python src/refresh.py run        # refresh now instead of waiting
+docker compose exec scheduler python src/refresh.py run --retrain
+docker compose exec scheduler python src/refresh.py rollback   # previous release back online (files and database)
+docker compose exec scheduler python src/refresh.py load-db    # copy the online release into the database again
+docker compose logs -f scheduler                               # what the refresh is doing
+docker compose exec scheduler ls logs                          # error.log and refresh-<release>.log
+curl http://localhost/status.json                              # public status: release, data dates, next refresh
+```
+
+**Database access** (from your computer, through SSH; the database port is never public):
+
+```bash
+ssh -L 5432:localhost:5432 root@<server>
+# then connect to postgresql://ev:<POSTGRES_PASSWORD from .env>@localhost:5432/ev  (table _release = release online)
+```
+
+To load the refreshed data into the team's Neon database instead, set `DATABASE_URL` in `.env` to its connection
+string and run `docker compose up -d`.
+
+## Code updates
+
+`deploy/update.sh` pulls the newest code and rebuilds the containers; the data volumes stay. The GitHub workflow
+`.github/workflows/deploy.yml` builds the image and runs the tests on every pull request, and after a merge into
+`main` calls `update.sh` on the server over SSH, once these repository secrets exist: `DEPLOY_HOST`, `DEPLOY_USER`,
+`DEPLOY_SSH_KEY` (private key of a key pair whose public key is on the server) and `DEPLOY_KNOWN_HOSTS`
+(output of `ssh-keyscan <server>`). Without them the deploy job does nothing.
+
+## Settings (`.env`, template `deploy/.env.example`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SITE_ADDRESS` | empty (HTTP on the IP) | Domain for automatic HTTPS |
+| `POSTGRES_PASSWORD` | random | Password of the database container |
+| `DATABASE_URL` | the database container | Other Postgres database to load (for example Neon) |
+| `LOAD_DATABASE` | `true` | `false` = no database load |
+| `REFRESH_INTERVAL_DAYS` | `61` | Age of the release after which it is refreshed |
+| `REFRESH_HOUR` | `3` | Local hour at which a due refresh starts |
+| `KEEP_RELEASES` | `2` | Releases kept on disk |
+| `RETRAIN_MODEL` | `false` | Retrain at every refresh (gated) |
+| `MAX_ROW_DROP` | `0.2` | Largest allowed loss of rows in a refreshed file |
+| `RETRAIN_MAX_SPEARMAN_DROP` | `0.05` | Largest allowed drop of the rank correlation after a retraining |
+| `MIN_FREE_GB` | `5` | A refresh does not start with less free disk space |
+| `NOTIFY_URL` | empty | Webhook told about every refresh result |
+
+## Limits
+
+- The training data cannot be refreshed on the server: new occupancy needs the weekly history (tens of GB) and
+  `src/extract_occupancy.py` / `src/extract_profile.py` on a team computer, then an import.
+- The street-parking file (`park-api_car.csv`) and the traffic counts were added by hand; they stay as imported until
+  the team imports newer ones.
+- One server, no second copy: if the server is lost, set up a new one and import the data folder again (the team's
+  data folder is the backup; releases and database are rebuilt from it).
+- The page is public to anyone who knows the address. Restricting access (password) would need a small addition in
+  `deploy/Caddyfile` (`basic_auth`).
+- The JavaScript agreement test of the optimizer is skipped in the image (no Node.js); it still runs on team computers.

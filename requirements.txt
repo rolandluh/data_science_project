@@ -7,3 +7,4 @@ geopandas
 openpyxl
 osmium
 pytest>=9
+requests

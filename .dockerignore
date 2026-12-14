@@ -1,0 +1,16 @@
+# Only src/, app/, explorer/, mockup/, tests/, docs/results/ and the requirements go into the image
+.git
+.github
+.claude
+.vscode
+.env
+.env.*
+data/
+seed/
+logs/
+literature/
+notes and concepts/
+node_modules/
+**/__pycache__
+**/*.pyc
+docs/*.pdf

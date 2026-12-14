@@ -1,0 +1,95 @@
+# The hosted EV charging app: web server, scheduled data refresh, error log endpoint and database.
+# Start:   docker compose up -d --build        Status: docker compose exec scheduler python src/refresh.py status
+# Settings in .env (copy deploy/.env.example). Guide: docs/deployment.md
+name: ev-charging
+
+x-app: &app
+  build: .
+  image: ev-charging-app:latest
+  restart: unless-stopped
+  env_file: .env
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  web:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./app:/srv/site/app:ro
+      - ./explorer:/srv/site/explorer:ro
+      - ./mockup:/srv/site/mockup:ro
+      - ev-data:/srv/ev-data:ro
+      - caddy-data:/data # certificates
+      - caddy-config:/config
+    depends_on: [errorlog]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  # Receives the pages' error reports and appends them to logs/error.log (src/serve.py)
+  errorlog:
+    <<: *app
+    command: ["python", "src/serve.py", "8000"]
+    volumes:
+      - ev-logs:/opt/project/logs
+
+  # Imports the team's data on the first start (./seed), then refreshes every REFRESH_INTERVAL_DAYS (src/refresh.py)
+  scheduler:
+    <<: *app
+    command: ["python", "src/refresh.py", "schedule"]
+    environment:
+      DATA_ROOT: /data
+      AUTO_IMPORT_DIR: /seed
+      # The database below, unless .env sets DATABASE_URL (for example to the team's Neon database)
+      DATABASE_URL: ${DATABASE_URL:-postgresql://ev:${POSTGRES_PASSWORD}@db:5432/ev}
+    volumes:
+      - ev-data:/data
+      - ev-logs:/opt/project/logs
+      - ./seed:/seed:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    stop_grace_period: 30s
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ev
+      POSTGRES_USER: ev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Reachable only from the server itself (use an SSH tunnel), never from the internet
+    ports:
+      - "127.0.0.1:5432:5432"
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ev -d ev"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+volumes:
+  ev-data: # releases, static inputs, refresh status
+  ev-logs: # error.log and one refresh log per run
+  pgdata:
+  caddy-data:
+  caddy-config:
