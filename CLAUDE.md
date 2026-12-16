@@ -45,6 +45,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 | `save_historic_stations()` | `historie_bw.geojson` | MobiData BW history snapshot |
 | `save_daily_occupancy()` (`src/extract_occupancy.py`) | `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet` | Weekly history parquet: time-weighted occupancy per BW station and day |
 | `save_occupancy_workbook()` (`src/extract_occupancy.py`) | `auslastung_bw.xlsx` | Daily / weekly / weekday / per-station occupancy report |
+| `save_future_factors()` (`src/build_future_factors.py`) | `future_demand_now_bw.xlsx` | 2030/2035 demand factors per Kreis: StandortTOOL dashboard values (`data/raw/standorttool_kreise_bw_raw.csv`, read by hand from the chart descriptions, no download) + NOW study (2024) figures. Not skipped if the output exists |
 | `save_traffic_counters()` (`src/extract_traffic.py`) | `verkehr_svz_bw.geojson` | Verkehrsmonitoring BW 2024 (`Test_Ergebnisse_2024_Excel.zip`, added by hand) + SVZ station list |
 
 ## Historic data notes
