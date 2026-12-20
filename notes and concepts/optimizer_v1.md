@@ -189,46 +189,28 @@ $$
 
 ### Cost and revenue assumptions
 
-Researched 8 Dec 2026. Default first, range in brackets. All money values net of VAT. **Sourced** = taken from the source; **derived** = computed from sourced values; **assumed** = our choice. Sources are listed below the table.
+Recalculated and checked against the sources on 14 Dec 2026. The full table (values, ranges, sources, evidence numbers, own assumptions, calculations) is in `charging_cost_table.md`; it replaces the table from 8 Dec 2026. Default first, range in brackets, money net of VAT.
 
-| Parameter | AC | DC | Unit | Source | Status |
-|---|---|---|---|---|---|
-| Per-site cost (grid connection, civil works) | 1,500 (1,000–2,000) | 100,000 (100,000–200,000) | € per site | AC: Agora [1]: €1,000 grid connection for a 2-point 11 kW site; Deloitte [2]: about €2,000. DC: Agora [1]: €100,000 for a 10 × 50 kW site, €200,000 for 10 × 150 kW (building cost contribution, connection line, MV/LV transformer); medium-voltage connection incl. contribution €150,000–200,000 [3] | AC assumed (between sources); DC sourced for hubs, ❓ for 2-point sites (likely cheaper, see notes) |
-| Per-point cost (hardware and installation) | 5,750 (4,000–5,750) | 60,000 (30,000–150,000) | € per point | AC: Stadtwerke Baden-Baden guide [4]: 2 × 22 kW column hardware from €8,000 plus installation from €3,500, i.e. at least €5,750 per point; Agora [1]: €4,000 per 11 kW point. DC: Agora [1]: €30,000 (50 kW), €60,000 (150 kW), €150,000 (350 kW) per point incl. power unit and installation | sourced (AC: lower bound, undated; DC: 2030 projection in 2021 prices) |
-| Annual running costs | 250 | 600 | € per point per year | NPM (2020), cited in Agora [1] (≤ 22 kW / 50–350 kW). Hecht et al. [5] use €76–136, which they call optimistic | sourced |
-| Lifetime | 8 (8–10) | 8 (8–10) | years | Hecht et al. [5], Table 1 | sourced; 10 assumed |
-| Discount rate (real) | 4% (4–8%) | 4% (4–8%) | per year | Hecht et al. [5], Table 1 ("quite optimistic") | sourced; 8% assumed |
-| Delivered power while a car is plugged in | 3 (2.9–5.4) | 40 (15–46) | kW | Hecht et al. [5], German data 2019–21: median AC event at 11 kW transfers 11.75 kWh in 4 h (2.9 kW); at 22 kW fewer than half of events reach 10.7 kWh in 2 h (≤ 5.4 kW); above 200 kW median 46 kWh after 1 h; realized energy 30–60% of rated power (50 kW × 30% = 15 kW) | AC sourced; DC assumed within the sourced range |
-| Price per kWh (ad hoc) | 43.9 (gross 52.3) | 59.2 (gross 70.5; HPC 62.9, gross 74.8) | ct/kWh | ACE / Hocsy, ad-hoc kWh tariffs, July 2026 [6]; mobiflip, Nov 2026, typical without contract: AC 54, DC 74 ct gross [7]; Lichtblick 2026 average incl. contracts: AC 52, DC 61 ct gross [8]. Net = gross ÷ 1.19 | sourced (via search results; the ACE page shows current values only in a map); upper bound for the CPO's revenue, see notes |
-| Energy cost per kWh (procurement, grid fees, levies, electricity tax) | 30 (20–36) | 19.9 (19.9–30) | ct/kWh | DC: BDEW [9]: 17.9 ct/kWh in 2026 for small and mid-sized industry (160,000–20 million kWh per year, medium-voltage supply, with the *reduced* electricity tax), plus 2.0 ct because a CPO pays the standard tax (2.05 instead of 0.05 ct/kWh [10]). AC: small-business tariffs about 29–36 ct/kWh [11] (method unclear); Hecht et al. [5]: about 20 ct/kWh (BNetzA monitoring report 2021) | DC derived; AC assumed ❓ |
-| Subsidies | 0 | 0 | € | Earlier federal programme (up to 60%, at most €3,000 per AC point) is described as finished [12] | assumed none; check current BW programmes |
-| Greenhouse-gas quota (THG-Quote) revenue | not included | not included | € per kWh | Hecht et al. [5] also leave it out | ⬜ not researched |
+| Parameter | AC (11 kW, 2-point site) | DC (150 kW) | Unit |
+|---|---|---|---|
+| Per-site cost (grid connection, civil works) | 3,000 (1,000–5,000) | 2-point site: 35,000 (8,500–70,000); 10-point hub: 200,000 (100,000–200,000) | € per site |
+| Per-point cost (hardware and installation) | 4,000 (1,500–5,750) | 60,000 (30,000–150,000) | € per point |
+| Annual running costs (without electricity) | 250 (76–400) | 600 (118–2,000) | € per point per year |
+| Lifetime | 8 (8–10) | 8 (8–10) | years |
+| Discount rate (real) | 4% (4–8%) | 4% (4–8%) | per year |
+| Delivered power while a car is plugged in | 3 (2.9–5.4) | 40 (15–46) | kW |
+| Price per kWh (ad hoc, net) | 45.4 (43.7–45.4) | 62.2 (51.3–62.2) | ct/kWh |
+| Energy cost per kWh (without VAT) | 27 (20–31) | 19.9 (19.9–27) | ct/kWh |
+| Subsidies | 0 | 0 | € |
+| Greenhouse-gas quota (THG-Quote) revenue | not included | not included | € per kWh |
 
-**Notes**
-- **Small DC sites:** Agora's DC values assume 10-point hubs (0.5–3.5 MW). Our sizing gives mostly 2-point sites, whose connection is likely cheaper: other grid operators charge a building cost contribution of about €130–190 per kW in 2026 [13], and Stuttgart Netze charges none for the first 30 kW in low voltage [13]. Netze BW's 2026 rate was not found (its contribution rose by €87 per kW [13]).
-- **Price is an upper bound:** the ad-hoc price is the most a CPO gets per kWh. Sessions paid with a mobility-provider contract earn the CPO a negotiated roaming fee instead (amount not found; verify).
-- **Projection vs today:** Agora's values are an expected 2030 build-out in 2021 prices, so today's hardware is probably more expensive.
+**Main changes from 8 Dec 2026:** AC energy cost 30 → 27 ct/kWh (Bundesnetzagentur commercial price instead of old-contract tariffs); charging price from mobiflip instead of ACE; DC per-site cost split into 2-point site and 10-point hub; AC per-point cost 5,750 → 4,000 (Baden-Baden source no longer available); AC per-site cost 1,500 → 3,000; lifetime 10 years and discount rate 8% marked as own assumptions.
 
-**Check with the defaults** (derived, 2-point site): break-even occupancy per point is
-- **AC: 33% (8.0 h per day)**, above today's AC 90th percentile (30.8%). With 5.4 kW delivered instead of 3 kW it falls to 18% (4.4 h).
-- **DC: 12% (2.9 h per day)**, between today's DC median (9.5%) and 75th percentile (14.9%).
-- *Consequence:* with these defaults almost no AC candidate passes the profit check (§4), so the AC budget would stay mostly unspent. Delivered AC power and the AC energy cost decide this, so they come first in the economic sensitivity check (§8). This matches Hecht et al. [5]: most charging points in Germany don't cover their costs, slow AC points least of all.
-
-**Sources**
-1. Agora Verkehrswende (2022): *Abschätzung der Kosten je Leistungsklasse der Ladepunkte beim erwarteten Ausbaustand 2030*, Tabelle 1, Stand 02/2022, values in 2021 prices (Consentec/Neon; NPM 2020). https://agora-verkehrswende.de/fileadmin/Projekte/2022/Ladeinfrastruktur/Tab_1/74_Ladeinfrastruktur_Tab-1.pdf
-2. Deloitte: *Ladeinfrastruktur als Geschäftsmodell* (undated; read via search result only). https://www.deloitte.com/content/dam/Deloitte/de/Documents/energy-resources/Deloitte-Ladeinfrastruktur-als-Geschaeftsmodell.pdf
-3. elektroauto-news.net: *Wie Batteriespeicher Schnellladen wirtschaftlicher machen* (from a battery-storage vendor; read via search result only). https://www.elektroauto-news.net/news/batteriespeicher-schnellladen-wirtschaftlicher
-4. Stadtwerke Baden-Baden: *Leitfaden zum Aufbau von Ladeinfrastruktur* (undated; read via search result only, the PDF now returns 404). https://www.stadtwerke-baden-baden.de/media/docs/mobilitaet-freizeit/elektromobilitaet/E-Mobilitaetskonzept/BU_Leitfaden-zum-Aufbau-von-Ladeinfrastruktur.pdf
-5. Hecht, C., Figgener, J., Sauer, D. U. (2022): Analysis of electric vehicle charging station usage and profitability in Germany based on empirical data. *iScience* 25(12), 105634. https://doi.org/10.1016/j.isci.2022.105634 (read from the arXiv version, https://arxiv.org/abs/2206.09582)
-6. ACE: *Ladepreise* (data by Hocsy.eu). https://www.ace.de/elektromobilitaet/laden-wallbox/ladepreise/
-7. mobiflip: *Neuer Ladepreis-Index deckt große Unterschiede beim Schnellladen auf* (Nov 2026). https://www.mobiflip.de/?p=494156
-8. Lichtblick Ladesäulencheck 2026, via elektroauto-news.net. https://www.elektroauto-news.net/news/ladesaeulencheck-2026-ladestrom-preise-lichtblick
-9. BDEW: *Strompreisanalyse Oktober 2026*. https://www.bdew.de/media/documents/BDEW_Strompreisanalyse_102026_1.pdf
-10. Vattenfall: *Industriestrompreis 2026*. https://www.vattenfall.de/geschaeftskunden/ves/magazin/energie/industriestrompreis
-11. strom.preisvergleich.de: *Industrie- und Gewerbestrom 2026*. https://strom.preisvergleich.de/news/41407/industrie-gewerbestrom-2026/
-12. Wissenschaftliche Dienste des Bundestages: WD 5-0015-0013, AC-Ladepunkte. https://www.bundestag.de/resource/blob/1225210/WD-5-0015-0013_ac-ladepunkte.pdf
-13. dvlp.energy: *Baukostenzuschüsse 2026: Veränderungen im Überblick*, and the 2026 price sheets of Stadtwerke Bietigheim-Bissingen, EWF and Stadtwerke Elbtal (read via search results only). https://www.dvlp.energy/en/blog/baukostenzuschusse-2026-veranderungen-im-uberblick
-
+**Check with the new defaults** (derived): break-even occupancy per point is
+- **AC, 2-point site: 22% (5.3 h per day)** at 3 kW; 12% (2.9 h) at 5.4 kW. Old defaults: 33% (8.0 h).
+- **DC: 8% (2.0 h per day)** for both a 2-point site and a 10-point hub. Old defaults: 12% (2.9 h).
+- *Consequence:* AC still needs high occupancy, so many AC candidates will fail the profit check (§4). Delivered AC power and the AC energy cost decide this, so they come first in the economic sensitivity check (§8). This matches Hecht et al.: most charging points in Germany don't cover their costs, slow AC points least of all.
+- ❓ The occupancy percentiles quoted earlier (AC 90th percentile 30.8%, DC median 9.5%, 75th percentile 14.9%) were not found in the text of Hecht et al.; check them in its Figure 9 before using them.
 
 ---
 
@@ -272,7 +254,7 @@ Researched 8 Dec 2026. Default first, range in brackets. All money values net of
 ## 9. Known limits
 
 - **Greedy and hard spacing are simple.** No optimality guarantee; the spacing distance is judgement.
-- **Profit rests on assumed values.** With the default costs almost no AC candidate is profitable (break-even AC occupancy 33%, above today's 90th percentile), so the AC budget may stay mostly unspent; delivered AC power and AC energy cost decide this (§5).
+- **Profit rests on assumed values.** With the default costs almost no AC candidate is profitable (break-even AC occupancy 22% with the 14 Dec 2026 defaults), so the AC budget may stay mostly unspent; delivered AC power and AC energy cost decide this (§5).
 - **Picks may be the least reliable predictions** (H5 in `demand_limitations_v1.md`).
 - **No cannibalization:** a new site's effect on the CPO's own nearby stations isn't modelled (M2).
 - **Sizing biases** as in the §4 table; mostly toward too few points.
@@ -287,7 +269,7 @@ Researched 8 Dec 2026. Default first, range in brackets. All money values net of
 | Spacing distances | One per class, larger for DC (values open) | Sensitivity in §8 |
 | Tie-breaker thresholds for supermarkets (§3) | X km to the nearest DC, apartment share | Look at the distributions, set as parameters |
 | Primary-road rule restriction (§3) | Unrestricted first | Share of urban sites that become DC |
-| Cost and revenue values (§5) | Table filled 8 Dec 2026; weakest: AC energy cost, DC per-site cost for 2-point sites, delivered power | Better sources (Netze BW price sheet, CPO roaming fees); sensitivity (§8) |
+| Cost and revenue values (§5) | Table recalculated 14 Dec 2026 (`charging_cost_table.md`); weakest: DC per-site cost for 2-point sites, delivered power, own assumptions | Better sources (Netze BW price sheet, CPO roaming fees); sensitivity (§8) |
 | Annualization (§5) | Annuity with a discount rate (r = 0 allowed) | Supervisor view |
 | Hourly profile (§4) | One per class; weekday / weekend split open | Calibration (§4) |
 | Drivers at a full site leave or wait | Leave (Erlang loss) | Calibration; DC slightly oversized if they wait |
