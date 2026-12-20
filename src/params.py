@@ -1,7 +1,8 @@
 """All tunable values of the demand model, sizing, profit check and optimizer, in one place.
 
 Every value names its source: a section of the decision records (`notes and concepts/demand_estimation_v1.md`,
-`demand_estimation_v2.md`, cited as v1 §x / v2 §x) or the v2 cost table (v2 §9, "Cost and revenue assumptions").
+`demand_estimation_v2.md`, cited as v1 §x / v2 §x) or the cost table (`notes and concepts/charging_cost_table.md`,
+recalculated 14 Dec 2026; it replaces the v2 §9 table).
 Change values here only; the pipeline writes the ones the app needs into `data/processed/app/defaults.json`,
 so the frontend never keeps its own copy.
 
@@ -156,36 +157,48 @@ SENSITIVITY_GROWTH = [0.10]  # extra growth rates in the sensitivity report (gro
 MAX_POINTS = {"AC": 8, "DC": 12}  # cap (decided)
 
 # ---------------------------------------------------------------------------
-# Build types and costs (v2 §9 cost table, decided 9 Dec 2026). Money net of VAT.
+# Build types and costs (cost table `notes and concepts/charging_cost_table.md`, 14 Dec 2026; applied 20 Dec 2026,
+# replaces the v2 §9 values of 9 Dec 2026). Money net of VAT.
 # Investment = fixed per site + grid contribution per kW x max(0, n x kW per point - free kW) + per point x n
-# ---------------------------------------------------------------------------
+# Per-site cost (grid connection and civil works), decided 20 Dec 2026:
+# - AC: €3,000 for a 2-point site (table); larger sites add the Netze BW contribution of €30 per kW above 30 kW
+#   (v2 §9 source; a 2-point 11 kW site stays below 30 kW, so it pays nothing extra).
+# - DC: €35,000 for a 2-point site (300 kW) and €200,000 for a 10-point hub (1,500 kW), both from the table;
+#   in between linear in the connected power: (200,000 - 35,000) / (1,500 - 300) kW = €137.50 per kW above 300 kW.
 # RERUN: python src/run_pipeline.py --rebuild --from optimize    (< 1 min; the page's defaults and the sensitivity report)
+#        then python src/run_pipeline.py --only evaluate         (the backtest report uses the same costs)
 BUILD_TYPES = {
-    "AC": {"label": "AC 11 kW", "kw_per_point": 11, "site_eur": 1_500, "grid_eur_per_kw": 30.0, "grid_free_kw": 30,
-           "point_eur": 4_800},
-    "DC": {"label": "DC 150 kW", "kw_per_point": 150, "site_eur": 3_000, "grid_eur_per_kw": 167.67, "grid_free_kw": 0,
+    "AC": {"label": "AC 11 kW", "kw_per_point": 11, "site_eur": 3_000, "grid_eur_per_kw": 30.0, "grid_free_kw": 30,
+           "point_eur": 4_000},
+    "DC": {"label": "DC 150 kW", "kw_per_point": 150, "site_eur": 35_000, "grid_eur_per_kw": 137.5, "grid_free_kw": 300,
            "point_eur": 60_000},
 }
-RUNNING_EUR_PER_POINT_YEAR = {"AC": 250, "DC": 600 + round(16.52 * 150)}  # DC includes the demand charge (decided)
+# Running costs without electricity (table). No DC demand charge (decided 20 Dec 2026, follows the table; it was
+# €16.52 per kW per year x 150 kW = €2,478 per DC point until then); it stays in the sensitivity check below.
+RUNNING_EUR_PER_POINT_YEAR = {"AC": 250, "DC": 600}
 LIFETIME_YEARS = {"AC": 8, "DC": 8}
 DISCOUNT_RATE = 0.04  # annuity (decided 9 Dec 2026)
 DELIVERED_KW = {"AC": 3.0, "DC": 40.0}  # average power while a car is plugged in
-PRICE_EUR_PER_KWH = {"AC": 0.439, "DC": 0.592}  # ad-hoc price, net of VAT (upper bound of CPO revenue)
-ENERGY_EUR_PER_KWH = {"AC": 0.23, "DC": 0.27}  # AC 23 ct: team setting (decided 9 Dec 2026; sourced commercial value 27 ct)
+PRICE_EUR_PER_KWH = {"AC": 0.454, "DC": 0.622}  # ad-hoc price, net of VAT: mobiflip Nov 2026, 54 / 74 ct gross (upper bound of CPO revenue)
+# Energy cost (table, decided 20 Dec 2026; replaces AC 23 ct team setting and DC 27 ct of 9 Dec 2026):
+# AC 27 ct Bundesnetzagentur commercial price; DC 19.9 ct = BDEW industry 17.9 ct + 2.0 ct standard electricity tax
+ENERGY_EUR_PER_KWH = {"AC": 0.27, "DC": 0.199}
 QUOTA_EUR_PER_KWH = {"AC": 0.0, "DC": 0.0}  # greenhouse-gas quota not included (decided); 0.09 in sensitivity
-# No subsidy term: Charge@BW (40 %, max €2,500) takes applications only until 31 Dec 2026 (v2 cost table)
+# No subsidy term: federal programmes for public AC points are closed, Charge@BW takes applications only until
+# 31 Dec 2026 (cost table, v2 cost table)
 
 # Economic sensitivity (v2 §8): low / high value per uncertain parameter, everything else at default
+# Ranges from the cost table (14 Dec 2026), except quota (v2 §9) and the demand charge (former default).
 # RERUN: python src/run_pipeline.py --only optimize    (report only, the page is unchanged)
 SENSITIVITY = {
     "delivered_kw_AC": (2.9, 5.4),
     "delivered_kw_DC": (15.0, 46.0),
-    "energy_AC": (0.20, 0.27),
+    "energy_AC": (0.20, 0.31),
     "energy_DC": (0.199, 0.27),
-    "price_AC": (0.439 * 0.8, 0.439),
-    "price_DC": (0.592 * 0.8, 0.592),
-    "point_eur_AC": (3_200, 6_400),
-    "point_eur_DC": (50_000, 105_000),
+    "price_AC": (0.437, 0.454),
+    "price_DC": (0.513, 0.622),
+    "point_eur_AC": (1_500, 6_500),
+    "point_eur_DC": (30_000, 150_000),
     "quota": (0.0, 0.09),
     "dc_demand_charge": (0, round(16.52 * 150)),
 }

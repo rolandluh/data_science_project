@@ -34,9 +34,10 @@ def _cand(i, occ, lat=48.5, lon=9.0, kreis="08416"):
 def test_annuity_and_investment_examples():
     assert O.annuity_factor(0.04, 8) == pytest.approx(0.14853, abs=1e-5)
     assert O.annuity_factor(0, 8) == 1 / 8
-    assert O.investment(2, O.cost_settings("AC")) == pytest.approx(11_100)  # v2 §9 cost table
-    assert O.investment(2, O.cost_settings("DC")) == pytest.approx(173_301)
-    assert O.investment(8, O.cost_settings("AC")) == pytest.approx(1_500 + 1_740 + 8 * 4_800)
+    assert O.investment(2, O.cost_settings("AC")) == pytest.approx(11_000)  # charging_cost_table.md
+    assert O.investment(2, O.cost_settings("DC")) == pytest.approx(155_000)
+    assert O.investment(8, O.cost_settings("AC")) == pytest.approx(3_000 + 1_740 + 8 * 4_000)
+    assert O.investment(10, O.cost_settings("DC")) == pytest.approx(200_000 + 10 * 60_000)  # 10-point hub site cost
 
 
 def test_erlang_b_known_values():
@@ -111,10 +112,11 @@ def test_best_size_is_argmax_npv_and_ties_take_smaller():
 def test_expansion_year_hand_case():
     s = _settings(cost=O.cost_settings("DC"), slots=O.hour_slots(PEAKY, "DC"), maxPoints=12,
                   growth={"on": True, "rate": 0.25, "factors": None})
-    cands = [{"id": 1, "lat": 48.5, "lon": 9.0, "demand": 40.0}]
+    cands = [{"id": 1, "lat": 48.5, "lon": 9.0, "demand": 20.0}]
     prep = O.prepare_sites(cands, s)
     site = O.site_of(prep, 0, cands[0], s)
     n, S, c = site["n"], prep["S"][0], s["cost"]
+    assert n + 2 <= 12  # the next pair must fit under the cap, else there is no expansion year by design
     m, a = O.margin_per_hour(c), O.annuity_factor(c["rate"], c["lifetime"])
     need = (O.investment(n + 2, c) - O.investment(n, c)) * a + 2 * c["running_eur"]
     years = [t + 1 for t in range(S.shape[0]) if 365 * m * (S[t, n + 2] - S[t, n]) >= need]

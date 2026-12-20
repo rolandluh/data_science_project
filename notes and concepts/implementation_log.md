@@ -191,6 +191,25 @@ Brings the code to `optimizer_v1.md` §4–§8 as agreed with the supervisor. De
 - Tests: 57 pass (Python–JavaScript agreement for growth on, off, and Kreis factors with a 3-year lifetime; Erlang,
   inversion, growth, sizes, expansion year, calibration, backtest).
 
+## New cost table applied (20 Dec 2026)
+
+`charging_cost_table.md` (14 Dec 2026) replaces the v2 §9 values in `src/params.py`; mapping and decisions in
+`optimizer_v1.md` §5.
+
+- Investment: AC €3,000 per site + €4,000 per point (2-point site €11,000, was €11,100); DC €35,000 per site +
+  €137.50 per kW above 300 kW + €60,000 per point (2-point site €155,000, was €173,301; 10-point hub site cost €200,000).
+- Running costs AC €250, DC €600 (DC demand charge dropped, was €3,078). Price net AC 45.4 ct, DC 62.2 ct (was 43.9 /
+  59.2). Energy AC 27 ct, DC 19.9 ct (was 23 / 27). Sensitivity ranges from the table.
+- Rerun `--rebuild --from optimize` (6.4 min) and `--only evaluate` (backtest). Whole BW, placeholder budgets, growth on:
+  AC 2,107 profitable (was 5,148), 45 picks, break-even 18.3 % (was 16.1 %); DC 5,477 profitable (was 1,866), 12 picks
+  (was 11), break-even 6.6 % (was 11.6 %). Without growth AC 22.1 %, DC 8.2 %, as in the table's own check. Sizes stay
+  at 2.
+- Backtest, share of picks profitable with their observed occupancy, model vs random: AC 35 % vs 19 % (was 47 / 24),
+  DC 82 % vs 63 % (was 55 / 29).
+- `tests/test_optimize.py`: investment examples updated; the expansion-year hand case uses demand 20 (at 40 the cheaper
+  DC site now fills the 12-point cap, so there is no expansion year). 64 tests pass, 9 skipped (symbolic links on
+  Windows).
+
 ## Open points for the team
 
 1. Sizes stay at 2 almost everywhere with the current costs and predictions (see above). Expected given the costs,

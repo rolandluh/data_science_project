@@ -194,7 +194,7 @@ Recalculated and checked against the sources on 14 Dec 2026. The full table (val
 | Parameter | AC (11 kW, 2-point site) | DC (150 kW) | Unit |
 |---|---|---|---|
 | Per-site cost (grid connection, civil works) | 3,000 (1,000–5,000) | 2-point site: 35,000 (8,500–70,000); 10-point hub: 200,000 (100,000–200,000) | € per site |
-| Per-point cost (hardware and installation) | 4,000 (1,500–5,750) | 60,000 (30,000–150,000) | € per point |
+| Per-point cost (hardware and installation) | 4,000 (1,500–6,500) | 60,000 (30,000–150,000) | € per point |
 | Annual running costs (without electricity) | 250 (76–400) | 600 (118–2,000) | € per point per year |
 | Lifetime | 8 (8–10) | 8 (8–10) | years |
 | Discount rate (real) | 4% (4–8%) | 4% (4–8%) | per year |
@@ -203,6 +203,8 @@ Recalculated and checked against the sources on 14 Dec 2026. The full table (val
 | Energy cost per kWh (without VAT) | 27 (20–31) | 19.9 (19.9–27) | ct/kWh |
 | Subsidies | 0 | 0 | € |
 | Greenhouse-gas quota (THG-Quote) revenue | not included | not included | € per kWh |
+
+**Applied in `src/params.py` (decided 20 Dec 2026):** the table replaces the v2 §9 values of 9 Dec 2026, including the AC 23 ct team setting (now 27 ct) and DC 27 ct (now 19.9 ct). The DC demand charge (€2,478 per point per year) is dropped, as in the table; it stays as a high value in the sensitivity check. Site cost keeps the formula fixed + grid contribution per kW above a free amount: AC €3,000 plus €30 per kW above 30 kW (Netze BW, v2 §9; a 2-point site pays nothing extra); DC €35,000 plus €137.50 per kW above 300 kW, which reproduces both table values (2-point site €35,000, 10-point hub €200,000) and is linear in between. Pipeline check without growth: break-even AC 22.1%, DC 8.2%, matching the table.
 
 **Main changes from 8 Dec 2026:** AC energy cost 30 → 27 ct/kWh (Bundesnetzagentur commercial price instead of old-contract tariffs); charging price from mobiflip instead of ACE; DC per-site cost split into 2-point site and 10-point hub; AC per-point cost 5,750 → 4,000 (Baden-Baden source no longer available); AC per-site cost 1,500 → 3,000; lifetime 10 years and discount rate 8% marked as own assumptions.
 
