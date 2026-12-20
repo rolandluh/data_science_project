@@ -11,7 +11,7 @@ Sizing (optimizer_v1 §4):
 4. Inversion: D solves S_2(D) = p x 48 (done once in the pipeline, offered_demand). p >= params.SATURATION_SHARE is
    capped there and flagged ("near the ceiling").
 5. Lifetime version (option B, decided 10 Dec 2026): demand in year t is D x g_t (growth_path: Kreis scenario factors
-   when data/raw/standorttool_kreise.csv exists, otherwise params.GROWTH_PER_YEAR; off = 1). Lifetime profit
+   2030 / 2035 from params.FUTURE_FACTORS_XLSX, optimizer_v1 §7; without it params.GROWTH_PER_YEAR; off = 1). Lifetime profit
    NPV(n) = sum_t (365 m S_n(D g_t) - n O_p) / (1 + r)^t - I(n), with m = delivered kW x (price + quota - energy cost).
    The size to build now is the n in {2, 4, ..., cap} with the highest NPV; a site is recommended only if NPV > 0.
 
@@ -38,7 +38,6 @@ import params as P
 REFERENCE_POINTS = 2
 M_PER_DEG_LAT = 110540
 BASE_YEAR = 2026  # year of the prediction; t = 1 is the first year of operation (2027)
-STANDORTTOOL_CSV = P.RAW / "standorttool_kreise.csv"
 CHUNK = 20_000  # candidates per chunk in served_curves (bounds memory)
 
 
@@ -78,34 +77,59 @@ def hour_slots(profile, cls):
     return {"w": w, "weight": weight}
 
 
-def supply_trend():
-    """Charging points in BW today and points added per year (mean of params.SUPPLY_TREND_YEARS), from the register."""
-    register = json.load(open(F._require(P.PROCESSED / "ladesaeulen.json"), encoding="utf-8"))
-    frame = pd.DataFrame(register["rows"], columns=register["columns"])
-    year = pd.to_datetime(frame["Inbetriebnahmedatum"], format="%d.%m.%Y", errors="coerce").dt.year
-    points = pd.to_numeric(frame["Anzahl Ladepunkte"], errors="coerce").fillna(0)
-    per_year = points.groupby(year).sum()
-    return {"points_today": int(points.sum()), "added_per_year": int(round(per_year.reindex(P.SUPPLY_TREND_YEARS).mean())),
-            "trend_years": P.SUPPLY_TREND_YEARS}
-
-
-def kreis_factors(kreis_ags=None):
-    """Scenario factor per Kreis AGS and year: (StandortTOOL public demand year Y / 2026) / (BW points year Y / 2026).
-
-    None when data/raw/standorttool_kreise.csv (added by hand) is missing. kreis_ags: AGS that must all be present.
-    """
-    if not STANDORTTOOL_CSV.exists():
+def load_future_kreise(path=None):
+    """Sheet 'kreise' of the scenario workbook (src/build_future_factors.py): one row per Kreis plus the state row
+    (ars "08"). None when the workbook is missing."""
+    path = path or P.FUTURE_FACTORS_XLSX
+    if not path.exists():
         return None
-    st = pd.read_csv(STANDORTTOOL_CSV, sep=None, engine="python", dtype={"ags": str})
-    st["ags"] = st["ags"].str.zfill(5)
-    missing = set(kreis_ags if kreis_ags is not None else []) - set(st["ags"])
+    return pd.read_excel(path, sheet_name="kreise", dtype={"ars": str})
+
+
+def factor_columns(supply=None):
+    """Workbook column of the factor per scenario year for a supply trend ("kreis" or "state", params.KREIS_SUPPLY_TREND)."""
+    supply = supply or P.KREIS_SUPPLY_TREND
+    if supply not in ("kreis", "state"):
+        raise ValueError(f"params.KREIS_SUPPLY_TREND must be 'kreis' or 'state', not {supply!r}")
+    return {y: f"factor_{y}" if supply == "kreis" else f"factor_state_supply_{y}" for y in P.SCENARIO_YEARS}
+
+
+def kreis_factors(kreis_ags=None, supply=None, path=None):
+    """Scenario factor per Kreis AGS and year from the workbook (optimizer_v1 §7):
+    (StandortTOOL public demand in Y / 2026) / (charging points in Y / 2026), points growing linearly by the Kreis's own
+    2023-25 trend (supply "kreis") or the state trend ("state").
+
+    None when the workbook is missing (the optimizer then uses the flat params.GROWTH_PER_YEAR).
+    kreis_ags: AGS that must all be present.
+    """
+    path = path or P.FUTURE_FACTORS_XLSX
+    kreise = load_future_kreise(path)
+    if kreise is None:
+        print(f"WARNING: {path} not found; demand grows by the flat rate {P.GROWTH_PER_YEAR:.0%} per year instead of the "
+              "Kreis factors (build it with python src/build_future_factors.py)")
+        return None
+    cols = factor_columns(supply)
+    kreise = kreise[kreise["ars"].str.len() == 5]  # drop the state row
+    missing = set(kreis_ags if kreis_ags is not None else []) - set(kreise["ars"])
     if missing:
-        raise ValueError(f"{STANDORTTOOL_CSV} lacks {len(missing)} BW Kreise, e.g. {sorted(missing)[:3]}")
-    supply = supply_trend()
-    growth = {y: (supply["points_today"] + supply["added_per_year"] * (y - BASE_YEAR)) / supply["points_today"]
-              for y in P.SCENARIO_YEARS}
-    return {r.ags: {str(y): round(float(getattr(r, f"demand_{y}") / r.demand_2026 / growth[y]), 3) for y in P.SCENARIO_YEARS}
-            for r in st.itertuples(index=False)}
+        raise ValueError(f"{path} lacks {len(missing)} BW Kreise, e.g. {sorted(missing)[:3]}")
+    values = kreise[list(cols.values())]
+    if values.isna().any().any() or (values <= 0).any().any():
+        raise ValueError(f"{path}: factors must be positive numbers ({', '.join(cols.values())})")
+    return {r["ars"]: {str(y): round(float(r[c]), 3) for y, c in cols.items()} for _, r in kreise.iterrows()}
+
+
+def supply_summary(path=None):
+    """State totals behind the factors: charging points 2026 and points added per year (dashboard counts)."""
+    kreise = load_future_kreise(path)
+    if kreise is None:
+        return None
+    state = kreise[kreise["ars"] == "08"]
+    if state.empty:
+        return None
+    row = state.iloc[0]
+    return {"points_2026": int(row[f"points_total_{BASE_YEAR}"]), "added_per_year": int(round(row["points_added_per_year"])),
+            "trend_years": P.SUPPLY_TREND_YEARS, "trend": P.KREIS_SUPPLY_TREND}
 
 
 def default_growth(factors=None):
@@ -335,11 +359,22 @@ def optimize(cands, s, prep=None):
     return result
 
 
+def median_factors(factors):
+    """Median Kreis factor per scenario year (a typical Kreis, for summaries without a site)."""
+    years = next(iter(factors.values())).keys()
+    return {y: float(np.median([f[y] for f in factors.values()])) for y in years}
+
+
 def break_even_occupancy(c, slots, growth, n=REFERENCE_POINTS):
-    """Predicted occupancy at 2 points at which an n-point site has a lifetime profit of 0 (None if never)."""
+    """Predicted occupancy at 2 points at which an n-point site has a lifetime profit of 0 (None if never).
+    With Kreis factors the site is in a Kreis with the median factor per year."""
+    if growth.get("on") and growth.get("factors"):
+        growth = {**growth, "factors": {"median": median_factors(growth["factors"])}}
+    g = growth_path(lifetime_years(c), growth, "median")
+
     def npv(occ):
         D, _ = offered_demand([occ], slots)
-        return float(npv_table(served_curves(D, growth_path(lifetime_years(c), growth), slots, n), c, [n])[0, 0])
+        return float(npv_table(served_curves(D, g, slots, n), c, [n])[0, 0])
 
     if npv(P.SATURATION_SHARE) <= 0:
         return None
@@ -433,9 +468,14 @@ def sensitivity(df, slots, factors):
         for label, value in (("low", low), ("high", high)):
             costs = apply_variant(base_costs, name, value)
             table[f"{name} {label} ({value})"] = summarize(run_all(df, costs, slots, g0), base, costs, slots, g0)
-    for label, growth in (("demand growth off (today's demand every year)", {**g0, "on": False}),
-                          *[(f"growth {r:.0%} per year (no Kreis factors)", {"on": True, "rate": r, "factors": None})
-                            for r in P.SENSITIVITY_GROWTH]):
+    growth_rows = [("demand growth off (today's demand every year)", {**g0, "on": False})]
+    if factors:
+        other = "state" if P.KREIS_SUPPLY_TREND == "kreis" else "kreis"
+        label = {"state": "Baden-Württemberg supply trend", "kreis": "own Kreis supply trend"}[other]
+        growth_rows.append((f"Kreis factors with the {label}", {**g0, "factors": kreis_factors(df["kreis"].unique(), other)}))
+    growth_rows += [(f"growth {r:.0%} per year (no Kreis factors)", {"on": True, "rate": r, "factors": None})
+                    for r in P.SENSITIVITY_GROWTH]
+    for label, growth in growth_rows:
         table[label] = summarize(run_all(df, base_costs, slots, growth), base, base_costs, slots, growth)
     for label, existing in (("existing-station spacing off (0 m)", {"AC": 0, "DC": 0}),
                             (f"existing-station spacing = pick spacing ({P.SPACING_M['AC']} / {P.SPACING_M['DC']} m)", P.SPACING_M)):
@@ -462,14 +502,17 @@ def _pct(v):
 
 def write_report(table, distances, g0):
     P.RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    growth_text = ("Kreis scenario factors (StandortTOOL)" if g0["factors"] else f"{g0['rate']:.0%} per year") if g0["on"] else "off"
+    trend = {"kreis": "own Kreis", "state": "Baden-Württemberg"}[P.KREIS_SUPPLY_TREND]
+    growth_text = ((f"Kreis scenario factors 2030 / 2035 (StandortTOOL, {trend} supply trend)" if g0["factors"]
+                    else f"{g0['rate']:.0%} per year") if g0["on"] else "off")
     payload = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), "growth": growth_text,
                "budgets_eur": P.BUDGET_PLACEHOLDER_EUR, "table": table, "station_distance": distances}
     (P.MODEL_DIR / "sensitivity.json").write_text(json.dumps(payload, indent=1), encoding="utf-8")
     lines = ["# Economic sensitivity check", "",
              f"Generated {payload['generated']} by `python src/optimize.py`. Whole of Baden-Württemberg, placeholder budgets "
              f"AC €{P.BUDGET_PLACEHOLDER_EUR['AC']:,} and DC €{P.BUDGET_PLACEHOLDER_EUR['DC']:,}. Sizing by the Erlang "
-             f"marginal-pair rule over the lifetime (optimizer_v1 §4), demand growth {growth_text}, existing-station "
+             f"marginal-pair rule over the lifetime (AC {P.LIFETIME_YEARS['AC']} / DC {P.LIFETIME_YEARS['DC']} years, "
+             f"optimizer_v1 §4), demand growth {growth_text}, existing-station "
              f"spacing AC {P.EXISTING_SPACING_M['AC']:,} m and DC {P.EXISTING_SPACING_M['DC']:,} m (candidates closer to "
              "an existing station of their class are not eligible). One value changed at a time; everything else at "
              "the defaults in `src/params.py` (optimizer_v1 §8, cost table: notes and concepts/charging_cost_table.md).", "",
@@ -478,7 +521,7 @@ def write_report(table, distances, g0):
              "profitable (or ineligible / eligible) compared with the default; mean points of the picks; share of the "
              "picks with more than 2 points; total lifetime profit and average profit per year of the picks; break-even "
              "= predicted occupancy per point at 2 points at which a 2-point site has a lifetime profit of 0 (with the "
-             "row's growth).", ""]
+             "row's growth; with Kreis factors for a Kreis with the median factor per year).", ""]
     for cls in ("AC", "DC"):
         lines += [f"## {cls}", "",
                   "| Setting | Picks | Overlap | Profitable | Flips (− / +) | Mean points | > 2 points | Lifetime profit € | Profit per year € | Break-even |",

@@ -52,7 +52,7 @@
   },
   "adv_growth": {
     "title": "Demand growth over the lifetime",
-    "text": "A site is sized and ranked by its profit over its whole lifetime, so demand in later years counts. With the switch on, each site's demand grows every year: by its Kreis scenario factor from StandortTOOL when that file is available, otherwise by the rate you set (default 5 % per year: the average occupancy of public charging points in Germany rose from about 12 % in 2025 to about 13 % in December 2026, BDEW). Growth is a scenario, not a forecast. Switch it off to size and rank on today's demand only.",
+    "text": "A site is sized and ranked by its profit over its whole lifetime, so demand in later years counts. With the switch on, each site's demand changes every year by its Kreis scenario factor: public charging demand in 2030 and 2035 (StandortTOOL, reference scenario) divided by the Kreis's charging points in that year (growing as fast as in 2023–2025), interpolated between 2026, 2030 and 2035 and held after 2035. In 30 of 44 Kreise points are added faster than demand grows until 2030, so demand per point first falls (factor below 1); by 2035 most factors are above 1. Without the scenario workbook, demand grows by the rate you set (default 5 % per year: the average occupancy of public charging points in Germany rose from about 12 % in 2025 to about 13 % in December 2026, BDEW). Growth is a scenario, not a forecast. Switch it off to size and rank on today's demand only.",
     "ref": "optimizer_v1 §4 (lifetime version), §7"
   },
   "adv_lowconf_km": {
@@ -165,7 +165,7 @@
   },
   "demand_years": {
     "title": "Demand over the lifetime",
-    "text": "Arriving demand in the first year, in 2030 and in the last year of the lifetime, and the hours per point the recommended points serve. With demand growth switched on, demand grows by the site's Kreis factor or by the rate per year; the sizing and the ranking use all years. A scenario, not a forecast.",
+    "text": "Arriving demand in the first year, in 2030, in 2035 and in the last year of the lifetime, and the hours per point the recommended points serve. With demand growth switched on, demand changes by the site's Kreis factor or by the rate per year; the sizing and the ranking use all years. A scenario, not a forecast.",
     "ref": "optimizer_v1 §4, §7"
   },
   "near_profitable": {

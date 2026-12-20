@@ -64,7 +64,7 @@ Every tunable value lives in `src/params.py`; each block there names the rerun c
 | `evaluate.py` | `docs/results/metrics.md`, `docs/results/backtest.md` | Baselines random, supply gap, k-nearest neighbours; Spearman, area under curve (top 20%), lift; backtest of the pick rule on the new-site test |
 | `validate.py` | `docs/results/validation.md`, `docs/results/erlang_calibration.md`, `model/validation.json` | Error vs distance -> low-confidence distance, feed vs register comparison, competition partial dependence, grouped permutation importance, Erlang calibration against virtual k-point curves |
 | `predict.py` | `candidate_predictions.parquet`, `cell_predictions.parquet` | Occupancy at 2 points, operator averaged over the training mix, low-confidence flag |
-| `optimize.py` | `docs/results/economic_sensitivity.md`, `model/sensitivity.json` | Erlang marginal-pair sizing over the lifetime (net present value, demand growth) and greedy selection; Python mirror of `app/js/optimizer.js` (keep both identical; `tests/test_optimize.py` checks); sensitivity of picks to cost values and growth |
+| `optimize.py` | `docs/results/economic_sensitivity.md`, `model/sensitivity.json` | Erlang marginal-pair sizing over the lifetime (10 years, net present value, demand growth by the 2030 / 2035 Kreis factors from `future_demand_now_bw.xlsx`, flat rate without it) and greedy selection; Python mirror of `app/js/optimizer.js` (keep both identical; `tests/test_optimize.py` checks); sensitivity of picks to cost values and growth |
 | `app_data.py` | `data/processed/app/*.json` | Browser files; `APP_DATA_VERSION` must match `DATA_VERSION` in `app/app.js` (contract in `app/README.md`) |
 
 ## Historic data notes

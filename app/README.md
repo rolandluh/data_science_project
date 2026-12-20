@@ -16,7 +16,7 @@ python src/app_data.py     # writes data/processed/app/*.json (the files this pa
 python src/serve.py        # http://localhost:8000/app/   (the data explorer is at /explorer/)
 ```
 
-`data/` is git-ignored, so everyone generates the files once on their own computer. `src/app_data.py` writes the files; `src/params.py` holds every default (costs, spacing, maximum points, demand growth, low-confidence distance). The page refuses files whose `meta.version` is not 4 and tells you to run `python src/app_data.py`.
+`data/` is git-ignored, so everyone generates the files once on their own computer. `src/app_data.py` writes the files; `src/params.py` holds every default (costs, spacing, maximum points, demand growth, low-confidence distance). The page refuses files whose `meta.version` is not 5 and tells you to run `python src/app_data.py`.
 
 ## What the page does
 
@@ -28,7 +28,7 @@ python src/serve.py        # http://localhost:8000/app/   (the data explorer is 
 - **Outputs:** numbered picks on the map with point badges, a ranked list per type (rank, place, points, hours per point per day, investment, lifetime profit, average profit per year, payback, low-confidence tag), a budget summary per type (budget, used, picks, total lifetime and average annual profit, profitable candidates and candidates in the area), and a popup with lifetime profit, investment, payback, arriving and served demand with the turn-away share, the expansion year and grid size, a pair-by-pair table (rescued hours, value and cost of each pair), demand over the lifetime, a near-ceiling note, nearby context and Google Street View. Info points (`explain.json`) explain every input and output.
 - **Map:** outside Baden-Württemberg greyed out; pan and zoom out limited to Baden-Württemberg plus 30 km (`VIEW_MARGIN_KM` in `app.js`). Candidate dots are clickable (same popup as a pick, marked "not proposed"); their clicks never toggle a Landkreis or move the radius centre.
 - **Layers:** candidates in the area, expected usage of 500 m cells (typical AC or DC station, surface parking, no fee), overused stations, existing register stations.
-- **Growth:** without `data/raw/standorttool_kreise.csv`, `scenarios.json` has no Kreis factors and demand grows by the flat rate per year. With the file, each candidate grows by its Kreis factor (linear between 2026, 2030 and 2035, held after 2035) and the rate input is hidden.
+- **Growth:** Kreis factors come from `data/processed/future_demand_now_bw.xlsx` (`src/build_future_factors.py`). Each candidate's demand changes by its Kreis factor (linear between 2026, 2030 and 2035, held after 2035) and the rate input is hidden. Without the workbook, `scenarios.json` has no Kreis factors and demand grows by the flat rate per year.
 
 ## Data files
 
@@ -81,7 +81,7 @@ recheck: [string],  notes: {...}       # money net of VAT; price, energy, quota 
 ```
 
 ### `scenarios.json`
-`years` (empty without the StandortTOOL file), `supply: { points_today, added_per_year, trend_years }`, `factors: { "<AGS>": { "<year>": f } }` (empty without the file). With factors, the lifetime sizing grows each candidate's demand by its Kreis factor instead of the flat rate.
+`years` (empty without the scenario workbook), `supply: { points_2026, added_per_year, trend_years, trend }` (Baden-Württemberg totals from the workbook; `trend` = `kreis` or `state`, `params.KREIS_SUPPLY_TREND`; null without the workbook), `factors: { "<AGS>": { "<year>": f } }` (empty without the workbook). With factors, the lifetime sizing grows each candidate's demand by its Kreis factor instead of the flat rate.
 
 ### `stations.json`, `overused.json`, `places.json`
 `stations`: `[lat, lon, points, kw, operator, city]`. `overused`: `meta.targets`, `[id, lat, lon, type, full_share, occ, days, overused, name, operator]`. `places`: `[name, kreis_ags, lat, lon]` for the place search.

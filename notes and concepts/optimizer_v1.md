@@ -137,9 +137,9 @@ The site's fixed cost doesn't enter the pair condition; it decides only whether 
 
 Net: most biases point to undersizing; present sizes as conservative.
 
-- *Limits:* the inversion is ill-conditioned near saturation (cap and flag, step 4); it inherits every error of the profile; RF predictions are least precise exactly where an extra pair pays; occupancy "at 2 points" is approximate (demand §5, A2 in `archived/sizing_plan_A.md`); prices and costs are assumptions (§5); demand is static unless the lifetime version is adopted.
+- *Limits:* the inversion is ill-conditioned near saturation (cap and flag, step 4); it inherits every error of the profile; RF predictions are least precise exactly where an extra pair pays; occupancy "at 2 points" is approximate (demand §5, A2 in `archived/sizing_plan_A.md`); prices and costs are assumptions (§5); demand over the lifetime is a scenario (Kreis factors, §7), not a forecast.
 
-❓ **Lifetime version** (option B in `sizing_options.md`): evaluate over the asset life with the demand path $D_t = D \cdot g_t$ ($g_t$ = Kreis scenario factor, §7):
+✅ **Lifetime version** (option B in `sizing_options.md`; adopted 10 Dec 2026, Kreis factors as $g_t$ since 20 Dec 2026, lifetime $L$ = 10 years since 20 Dec 2026): evaluate over the asset life with the demand path $D_t = D \cdot g_t$ ($g_t$ = Kreis scenario factor, §7; flat 5 % per year only when the scenario workbook is missing):
 
 $$
 \text{lifetime profit}(n) = \sum_{t=1}^{L} \frac{365 \cdot m \cdot S_n(D_t) - n \, O_p}{(1+r)^t} - (I_s + n \, I_p)
@@ -147,7 +147,7 @@ $$
 
 Outputs: size to build now, first year in which the next pair pays (expansion year), grid connection sized for the year-5 size.
 - *Why:* operators build ahead of demand (future-proofing; Fastned adds chargers in anticipation of demand). About half a day on top.
-- *Against:* reverses the 23 Nov decision that scenarios are display only (§7); the factors are scenarios, not forecasts; a passive-infrastructure surcharge (EPRI: +12–20%) becomes one more cost entry.
+- *Against:* reverses the 23 Nov decision that scenarios are display only (§7; reversed 20 Dec 2026); the factors are scenarios, not forecasts; a passive-infrastructure surcharge (EPRI: +12–20%) becomes one more cost entry.
 
 ❓ **Calibration of the Erlang step.** Default (veto welcome):
 - The planned check "predicted vs observed share of days with a fully occupied hour" is weak: a full hour isn't blocking (a one-point station is full whenever one car charges for a whole hour).
@@ -196,7 +196,7 @@ Recalculated and checked against the sources on 14 Dec 2026. The full table (val
 | Per-site cost (grid connection, civil works) | 3,000 (1,000–5,000) | 2-point site: 35,000 (8,500–70,000); 10-point hub: 200,000 (100,000–200,000) | € per site |
 | Per-point cost (hardware and installation) | 4,000 (1,500–6,500) | 60,000 (30,000–150,000) | € per point |
 | Annual running costs (without electricity) | 250 (76–400) | 600 (118–2,000) | € per point per year |
-| Lifetime | 8 (8–10) | 8 (8–10) | years |
+| Lifetime | 10 (8–10) | 10 (8–10) | years |
 | Discount rate (real) | 4% (4–8%) | 4% (4–8%) | per year |
 | Delivered power while a car is plugged in | 3 (2.9–5.4) | 40 (15–46) | kW |
 | Price per kWh (ad hoc, net) | 45.4 (43.7–45.4) | 62.2 (51.3–62.2) | ct/kWh |
@@ -234,16 +234,17 @@ Recalculated and checked against the sources on 14 Dec 2026. The full table (val
 
 ✅ **Per recommended site:** AC/DC, points (with the pair-by-pair justification), energy per day, investment, annual revenue and profit, payback, low-confidence flag, demand today / 2030 / 2035.
 
-✅ **Future scenarios: 2030 and 2035 are shown per site for the business case; they are not an input** (changed 23 Nov 2026; before: a year switch that re-ran sizing, costs and the optimizer). Picks, sizing and site costs use today's prediction only (unless the lifetime version, §4, is adopted). Factor per Kreis = demand ratio ÷ supply ratio (updated 16 Dec 2026; before: supply ratio of BW as a whole):
+✅ **Future scenarios: the 2030 and 2035 Kreis factors are a model input** (decided 20 Dec 2026 with the lifetime version, §4; 23 Nov – 20 Dec 2026: shown per site only; before: a year switch that re-ran sizing, costs and the optimizer). Sizing, lifetime profit and ranking grow each candidate's demand by its Kreis factor, linear from 1.0 in 2026 to the 2030 and 2035 factors and held after 2035 (lifetime 2027–2036). The page shows demand in the first year, 2030, 2035 and the last year. Factor per Kreis = demand ratio ÷ supply ratio (updated 16 Dec 2026; before: supply ratio of BW as a whole):
   - **Demand ratio** = (installed power 2026 + additional demand Y) ÷ (installed power 2026 + additional demand 2026), from the StandortTOOL dashboard, Referenzszenario, local and long-distance traffic, in kW. The dashboard shows only the demand *on top of* today's installed power, so demand = installed + additional is an assumption. Eight Kreise already lack power in 2026 (e.g. Rhein-Neckar-Kreis 13,500 kW, Esslingen 9,000 kW), hence the 2026 term in the denominator.
   - **Supply ratio** = points in Y ÷ points in 2026, each Kreis growing linearly by its **own** 2023–25 average of points added per year (dashboard point counts; BW total ~5,860 per year).
-  - Site point-hours × factor, capped at the highest observed occupancy, spread over the recommended points (mock-up: cap = 99th percentile, since the maximum is 100%).
-  - Values (`data/processed/future_demand_now_bw.xlsx`, built by `src/build_future_factors.py` from `data/raw/standorttool_kreise_bw_raw.csv`): BW 0.85 (2030) and 1.09 (2035); Kreise median 0.86 / 1.12, range 0.53–1.47 / 0.49–2.21.
+  - Offered point-hours of the site × factor in each year; the Erlang loss model (§4) limits the served hours to what the points can serve (replaces the mock-up's cap at the 99th percentile of observed occupancy).
+  - Values (`data/processed/future_demand_now_bw.xlsx`, built by `src/build_future_factors.py` from `data/raw/standorttool_kreise_bw_raw.csv`): BW 0.85 (2030) and 1.09 (2035); Kreise median 0.86 / 1.12, range 0.53–1.47 / 0.49–2.21. Below 1 in 30 of 44 Kreise in 2030 and in 18 in 2035: demand per point first falls, because points are added faster than demand grows.
+  - Code: `optimize.kreis_factors()` reads sheet `kreise`, columns `factor_2030` / `factor_2035` (own Kreis supply trend, `params.KREIS_SUPPLY_TREND = "kreis"`, decided 20 Dec 2026) or `factor_state_supply_Y` (`"state"`). Without the workbook a warning is printed and demand grows by the flat `params.GROWTH_PER_YEAR`. Break-even occupancy in the sensitivity report uses the median Kreis factor per year. The backtest (§8) keeps the flat rate, because the new-site test sites carry no Kreis.
   - Data collection: the dashboard has no download and blocks scripted access; values were read from the chart descriptions of each Kreis page (region ids 196–239 = the 44 Kreise in official code order, BW = 9) on 16 Dec 2026. Kreis sums of points and installed power match the BW page exactly.
 - *Why:* our model can't forecast; NOW's demand rests on sales forecasts and a per-Kreis ramp-up we can't build. Supply additions have been roughly flat since 2022 while percentage growth fell (60% → 18%), so a linear trend fits better than compounding (2035: ×2.6 instead of ×4.4). Own Kreis trend because demand is per Kreis too; a BW-wide trend gives fast- and slow-building Kreise the same supply growth (e.g. Alb-Donau-Kreis ~23% per year vs Sigmaringen ~10%).
 - *Sensitivity:* factor with the BW-wide supply trend (in the workbook, `factor_state_supply_Y`); NOW study (2024) scenario spread of installed public power in 2030, 15.7–22.6 GW around 18.9 GW (about ±20%, Table 05, p. 45). Cross-check: NOW's Germany-wide energy per point and day grows 2030 → 2035 by +7% (customer parking), +13% (street), +22% (urban hub), +9% (highway hub) (Table 11, p. 53).
 - *Limits:* a scenario, not a forecast; the factor is the same for all sites in a Kreis; usage behaviour is assumed to stay as in 2026. Where additional demand is 0 (in 2030: Stadtkreis Heilbronn, Hohenlohekreis, Main-Tauber-Kreis, Alb-Donau-Kreis, Ravensburg) surplus power is not shown, so the factor is a lower bound. The BW page nets surplus against shortage across the state (Kreis sum 2030: 549,897 kW vs 509,000 kW on the BW page), so only Kreis values are used. Demand is power to install (kW), supply is points; the rising share of high-power points makes the points-based supply ratio overstate the factor a little. Small Kreise have noisy trends (Emmendingen added ~440 normal points in 2024 alone). 2026 points are the stock in December 2026. 2035 is labelled long-term.
-- *Open (team):* replaces the 5% per year demand growth used in the frontend so far (that gives about ×1.2 in 2030 and ×1.45 in 2035, against median 0.86 / 1.12 here).
+- ✅ *Replaces the flat 5% per year* (decided 20 Dec 2026; 5% gave about ×1.2 in 2030 and ×1.45 in 2035, against median 0.86 / 1.12 here). The 5% stays as the fallback without the workbook and as a sensitivity row (§8). Effect, whole BW, placeholder budgets, lifetime 10 years, Kreis factors vs 5%: AC 1,856 vs 7,751 profitable candidates, break-even 19.6% vs 15.2%, 45 vs 44 picks, 33% of the picks the same; DC 5,063 vs 5,520 profitable, break-even 7.0% vs 5.3%, 12 picks each, 42% the same (`docs/results/economic_sensitivity.md`). Growth off gives about the same break-even as the Kreis factors (AC 19.2%, DC 6.9%), because the median factor stays below 1 until about 2033 and rises above it only afterwards.
 
 ---
 
@@ -283,7 +284,6 @@ Recalculated and checked against the sources on 14 Dec 2026. The full table (val
 | Hourly profile (§4) | One per class; weekday / weekend split open | Calibration (§4) |
 | Drivers at a full site leave or wait | Leave (Erlang loss) | Calibration; DC slightly oversized if they wait |
 | Lost-customer penalty | 0 € per turned-away session | Team view |
-| Lifetime version (§4) | Leaning yes, if time | Team and supervisor view (reverses §7 decision) |
 | Calibration method (§4) | Virtual k-point curves at large sites | Virtual-station pilot (demand side) |
 | Reference size for DC | 2 points (as AC) | Pilot: share of DC sites near the ceiling at 2 points; 4 points if many |
 | Where the optimizer runs | Browser or `serve.py` | Decide before app work starts |

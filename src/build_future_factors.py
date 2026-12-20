@@ -25,17 +25,19 @@ import json
 
 import pandas as pd
 
+import params as P
+
 ROOT = Path(__file__).resolve().parents[1]
 RAW_CSV = ROOT / "data" / "raw" / "standorttool_kreise_bw_raw.csv"
 KREISE = ROOT / "data" / "processed" / "kreise_bw.geojson"
-OUT = ROOT / "data" / "processed" / "future_demand_now_bw.xlsx"
+OUT = ROOT / P.FUTURE_FACTORS_XLSX  # read by src/optimize.py (kreis_factors)
 
 # --- tunable parameters -------------------------------------------------------------------
 FIRST_KREIS_REGION_ID = 196            # dashboard region id of 08111 Stuttgart
 BW_REGION_ID = 9
 BASE_YEAR = 2026
-TARGET_YEARS = (2030, 2035)
-GROWTH_YEARS = (2023, 2024, 2025)      # points added in these years -> linear growth per year
+TARGET_YEARS = tuple(P.SCENARIO_YEARS)  # params.py, shared with the optimizer
+GROWTH_YEARS = tuple(P.SUPPLY_TREND_YEARS)  # points added in these years -> linear growth per year
 # ASSUMPTION: public demand in year Y = installed charging power 2026 (all traffic) + additional
 # demand in Y. Where additional demand is 0 the true demand may be lower (surplus is not shown),
 # so the 2026 baseline is overstated there and the ratio is a lower bound.

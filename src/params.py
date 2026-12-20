@@ -148,12 +148,17 @@ REFERENCE_POINTS = 2  # NO EFFECT: fixed to 2 in app/js/optimizer.js and src/opt
 # A predicted occupancy at 2 points at or above this share is capped there and flagged "near the ceiling": the inversion
 # from served to offered demand is ill-conditioned close to full (optimizer_v1 §4, step 4)
 SATURATION_SHARE = 0.95
-# Demand growth per point over the lifetime (lifetime version, decided 10 Dec 2026). Kreis scenario factors are used when
-# data/raw/standorttool_kreise.csv exists; until then a flat rate. 5 % per year: average occupancy of public points in
-# Germany about 12 % in 2025 and about 13 % in Dec 2026 (BDEW, cited by EnBW). A scenario, not a forecast.
+# Demand growth per point over the lifetime (lifetime version, decided 10 Dec 2026). Default: Kreis scenario factors
+# for 2030 / 2035 from FUTURE_FACTORS_XLSX (optimizer_v1 §7, used as model input since 20 Dec 2026), interpolated
+# linearly from 1.0 in 2026 and held after 2035. Without the workbook: flat GROWTH_PER_YEAR (warning). 5 % per year:
+# average occupancy of public points in Germany about 12 % in 2025 and about 13 % in Dec 2026 (BDEW, cited by EnBW).
+# A scenario, not a forecast.
 GROWTH_ON = True  # the page's "Demand growth" switch starts on (decided 10 Dec 2026)
-GROWTH_PER_YEAR = 0.05  # decided 10 Dec 2026
-SENSITIVITY_GROWTH = [0.10]  # extra growth rates in the sensitivity report (growth off is always reported)
+GROWTH_PER_YEAR = 0.05  # fallback without the workbook, and the page's rate input (decided 10 Dec 2026)
+# Supply trend in the Kreis factor (decided 20 Dec 2026): "kreis" = each Kreis grows by its own 2023-25 average of
+# points added per year (factor_Y); "state" = Baden-Württemberg average for every Kreis (factor_state_supply_Y)
+KREIS_SUPPLY_TREND = "kreis"
+SENSITIVITY_GROWTH = [0.05, 0.10]  # flat growth rates in the sensitivity report (growth off and the other supply trend always reported)
 MAX_POINTS = {"AC": 8, "DC": 12}  # cap (decided)
 
 # ---------------------------------------------------------------------------
@@ -176,7 +181,7 @@ BUILD_TYPES = {
 # Running costs without electricity (table). No DC demand charge (decided 20 Dec 2026, follows the table; it was
 # €16.52 per kW per year x 150 kW = €2,478 per DC point until then); it stays in the sensitivity check below.
 RUNNING_EUR_PER_POINT_YEAR = {"AC": 250, "DC": 600}
-LIFETIME_YEARS = {"AC": 8, "DC": 8}
+LIFETIME_YEARS = {"AC": 10, "DC": 10}  # decided 20 Dec 2026 (cost table range 8-10; was 8 since 9 Dec 2026)
 DISCOUNT_RATE = 0.04  # annuity (decided 9 Dec 2026)
 DELIVERED_KW = {"AC": 3.0, "DC": 40.0}  # average power while a car is plugged in
 PRICE_EUR_PER_KWH = {"AC": 0.454, "DC": 0.622}  # ad-hoc price, net of VAT: mobiflip Nov 2026, 54 / 74 ct gross (upper bound of CPO revenue)
@@ -224,13 +229,16 @@ DC_SUPERMARKET_M = 100
 EXCLUDED_ACCESS = {"private", "no", "permit"}  # candidates: public parking only (v1 §9)
 
 # ---------------------------------------------------------------------------
-# Scenarios (v1 §9)
+# Scenarios (optimizer_v1 §7): Kreis factors 2030 / 2035, built by src/build_future_factors.py from the StandortTOOL
+# dashboard values (data/raw/standorttool_kreise_bw_raw.csv, read by hand on 16 Dec 2026)
 # ---------------------------------------------------------------------------
-# RERUN: python src/run_pipeline.py --rebuild --from app_data    (< 1 min)
+# RERUN: python src/build_future_factors.py    (needs the raw CSV; < 1 min)
+#        then python src/run_pipeline.py --rebuild --from optimize    (sizing, picks and the page use the factors)
+FUTURE_FACTORS_XLSX = PROCESSED / "future_demand_now_bw.xlsx"
 SCENARIO_YEARS = [2030, 2035]
-SUPPLY_TREND_YEARS = [2023, 2024, 2025]
+SUPPLY_TREND_YEARS = [2023, 2024, 2025]  # points added in these years -> linear supply growth per year
 
 
-def annuity_factor(rate=DISCOUNT_RATE, years=8):  # helper for notebooks; the pipeline uses src/optimize.py
+def annuity_factor(rate=DISCOUNT_RATE, years=LIFETIME_YEARS["AC"]):  # helper for notebooks; the pipeline uses src/optimize.py
     """Share of the investment paid per year (annuity); rate 0 gives straight-line 1 / years."""
     return 1 / years if rate == 0 else rate / (1 - (1 + rate) ** -years)

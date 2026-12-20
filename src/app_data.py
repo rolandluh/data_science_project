@@ -6,11 +6,11 @@ Same {columns, rows} layout and meta block as the former mock-up files (mockup/R
 every file is in app/README.md. Each save_*() skips if its output exists and matches APP_DATA_VERSION.
 Nothing here is synthetic: meta.synthetic is empty in every file.
 
-Demand growth (lifetime version, optimizer_v1 §4 and §7): district factors need the StandortTOOL public-demand figures
-per Kreis. They could not be downloaded automatically (9 Dec 2026). If `data/raw/standorttool_kreise.csv` is added by
-hand (columns: ags, demand_2026, demand_2030, demand_2035; semicolon or comma separated), the factors are computed
-(optimize.kreis_factors) and the page grows each site's demand with its Kreis factor; without it scenarios.json has no
-factors and the page uses the flat rate params.GROWTH_PER_YEAR (editable on the page).
+Demand growth (lifetime version, optimizer_v1 §4 and §7): Kreis factors for 2030 / 2035 come from
+`data/processed/future_demand_now_bw.xlsx` (params.FUTURE_FACTORS_XLSX, built by src/build_future_factors.py from the
+StandortTOOL dashboard values read by hand on 16 Dec 2026; read by optimize.kreis_factors). The page grows each site's
+demand with its Kreis factor; without the workbook scenarios.json has no factors and the page uses the flat rate
+params.GROWTH_PER_YEAR (editable on the page).
 """
 import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
 import json
@@ -26,11 +26,13 @@ import optimize as O
 import params as P
 
 OUT = P.APP_DATA_DIR
-APP_DATA_VERSION = 4  # bump when a file's content or schema changes; the page refuses older files
+APP_DATA_VERSION = 5  # bump when a file's content or schema changes; the page refuses older files
 # 2 (9 Dec 2026): candidates.json gets the municipality (gemeinde) of every candidate
 # 3 (9 Dec 2026): candidates.json gets existing_m (minimum distance to existing stations)
 # 4 (10 Dec 2026): Erlang sizing over the lifetime: candidates.json gets demand and sat, sizing.json holds the hourly
 #   profiles (no target levels), defaults.json gets growth, scenarios.json drops occ_cap
+# 5 (20 Dec 2026): scenarios.json factors from the StandortTOOL workbook (supply: points_2026, added_per_year,
+#   trend_years, trend); defaults.json lifetime 10 years
 VG250_TOWNS = "vg250_01-01.geo84.shape.ebenen/vg250_ebenen_0101/VG250_GEM.shp"
 FULL_HOUR = 0.999  # overused-stations layer: an hour with every point busy (as in the mock-up)
 OVERUSED_PERCENTILE = 0.75  # overused = share of full days above today's 75th percentile of the class (as in the mock-up)
@@ -209,15 +211,19 @@ def save_sizing(out=OUT / "sizing.json"):
 
 
 def save_scenarios(kreise, out=OUT / "scenarios.json"):
-    """Kreis demand growth factors for 2030 / 2035 (empty without data/raw/standorttool_kreise.csv)."""
+    """Kreis demand growth factors for 2030 / 2035 (empty without params.FUTURE_FACTORS_XLSX)."""
     if skip(out):
         return
     factors = O.kreis_factors(kreise["AGS"]) or {}
-    note = ("(StandortTOOL public demand year Y / 2026) / (BW charging points year Y / 2026), per Kreis" if factors else
-            f"StandortTOOL district figures not available; add {O.STANDORTTOOL_CSV} (until then the page grows demand "
-            f"by a flat rate per year)")
-    write_json(out, {"meta": meta(f"{O.STANDORTTOOL_CSV} (if present); supply trend from ladesaeulen.json", factor_definition=note),
-                     "years": list(P.SCENARIO_YEARS) if factors else [], "supply": O.supply_trend(), "factors": factors})
+    trend = {"kreis": "the Kreis's own", "state": "the Baden-Württemberg"}[P.KREIS_SUPPLY_TREND]
+    note = (f"(StandortTOOL public demand in Y / 2026) / (charging points in Y / 2026) per Kreis, points growing linearly "
+            f"by {trend} {P.SUPPLY_TREND_YEARS[0]}-{P.SUPPLY_TREND_YEARS[-1]} average of points added per year "
+            "(optimizer_v1 §7)" if factors else
+            f"Kreis factors not available; build {P.FUTURE_FACTORS_XLSX} with python src/build_future_factors.py "
+            "(until then the page grows demand by a flat rate per year)")
+    write_json(out, {"meta": meta(f"{P.FUTURE_FACTORS_XLSX} (src/build_future_factors.py, StandortTOOL dashboard values)",
+                                  factor_definition=note),
+                     "years": list(P.SCENARIO_YEARS) if factors else [], "supply": O.supply_summary(), "factors": factors})
 
 
 def save_defaults(out=OUT / "defaults.json"):
