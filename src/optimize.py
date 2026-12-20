@@ -472,7 +472,7 @@ def write_report(table, distances, g0):
              f"marginal-pair rule over the lifetime (optimizer_v1 §4), demand growth {growth_text}, existing-station "
              f"spacing AC {P.EXISTING_SPACING_M['AC']:,} m and DC {P.EXISTING_SPACING_M['DC']:,} m (candidates closer to "
              "an existing station of their class are not eligible). One value changed at a time; everything else at "
-             "the defaults in `src/params.py` (optimizer_v1 §8, cost table: demand_estimation_v2 §9).", "",
+             "the defaults in `src/params.py` (optimizer_v1 §8, cost table: notes and concepts/charging_cost_table.md).", "",
              "Columns: picks; overlap = share of the default picks that are picked again; profitable = candidates with a "
              "lifetime profit above 0 among the eligible candidates; flips = candidates that became unprofitable / "
              "profitable (or ineligible / eligible) compared with the default; mean points of the picks; share of the "

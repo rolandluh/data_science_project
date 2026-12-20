@@ -225,7 +225,7 @@ def save_defaults(out=OUT / "defaults.json"):
     if skip(out):
         return
     write_json(out, {
-        "meta": meta("src/params.py (decision record v2 §9 cost table)"),
+        "meta": meta("src/params.py (cost table: notes and concepts/charging_cost_table.md)"),
         "budget_eur": P.BUDGET_PLACEHOLDER_EUR,
         "build_types": {c: {"label": P.BUILD_TYPES[c]["label"], **O.cost_settings(c)} for c in ("AC", "DC")},
         "spacing_m": P.SPACING_M,
@@ -234,7 +234,7 @@ def save_defaults(out=OUT / "defaults.json"):
         "growth": {"on": P.GROWTH_ON, "rate": P.GROWTH_PER_YEAR},
         "low_confidence_m": low_confidence_m(),
         "recheck": [],
-        "notes": {"money": "net of VAT", "running_DC": "includes the demand charge, €16.52 per kW per year × 150 kW",
+        "notes": {"money": "net of VAT", "running_DC": "without electricity and without a demand charge (cost table)",
                   "quota": "greenhouse-gas quota not included (0 ct/kWh) by decision"},
     })
 

@@ -32,8 +32,8 @@
   },
   "budget_detailed": {
     "title": "Build types and costs",
-    "text": "Investment of a site = fixed cost per site + grid contribution × (connection power − free kW) + cost per point × points. Each year the site pays its investment times the annuity factor (lifetime and discount rate) plus running costs. Revenue is the delivered energy times price plus quota, minus the energy cost. The defaults are the cost table of the decision record; sources and open points are listed there. Change a value to test your own offer; Reset restores the defaults.",
-    "ref": "Decision record v2 §9"
+    "text": "Investment of a site = fixed cost per site + grid contribution × (connection power − free kW) + cost per point × points. Each year the site pays its investment times the annuity factor (lifetime and discount rate) plus running costs. Revenue is the delivered energy times price plus quota, minus the energy cost. The defaults are the cost table (14 Dec 2026); sources and open points are listed there. Change a value to test your own offer; Reset restores the defaults.",
+    "ref": "Cost table: notes and concepts/charging_cost_table.md"
   },
   "adv_max_points": {
     "title": "Max points per site",
@@ -120,8 +120,8 @@
   },
   "site_cost": {
     "title": "Investment",
-    "text": "Fixed cost per site, plus the grid contribution for power above the free kW, plus the cost per point times the number of points. It is what the pick takes from its budget. Costs are net of value-added tax and come from the cost table of the decision record.",
-    "ref": "Decision record v2 §9"
+    "text": "Fixed cost per site, plus the grid contribution for power above the free kW, plus the cost per point times the number of points. It is what the pick takes from its budget. Costs are net of value-added tax and come from the cost table (14 Dec 2026).",
+    "ref": "Cost table: notes and concepts/charging_cost_table.md"
   },
   "confidence": {
     "title": "Low confidence",

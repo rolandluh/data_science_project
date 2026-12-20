@@ -161,6 +161,8 @@ Stays as in v1 (precomputed predictions in point-hours per day, 500 m cells as a
 
 ### Cost and revenue assumptions
 
+> **Replaced on 20 Dec 2026** by `charging_cost_table.md` (recalculated 14 Dec 2026); how it maps to `src/params.py` is in `optimizer_v1.md` §5. The table below and the 9 Dec decisions on AC energy 23 ct, DC energy 27 ct and the DC demand charge are kept for the record only.
+
 Researched 8 Dec 2026, rechecked the same day with 2026 price sheets and prices. Default first, range in brackets. All money values net of VAT. **Sourced** = taken from the source; **derived** = computed from sourced values; **assumed** = our choice. Sources are listed below the table.
 
 **Build types (investment).** One row per type the optimizer may build. Investment of a 2-point site with the defaults: **AC 11 kW €11,100**, **DC 150 kW €173,301**.

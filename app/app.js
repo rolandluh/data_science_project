@@ -883,7 +883,7 @@ function pickInfoHtml(pick) {
       <dt>Running cost</dt><dd>${euro(pick.running)} per year</dd>
     </dl>
     ${ceiling}${capped}${pairTable(pick)}${lifetimeTable(pick)}
-    <p class="hint flush">Estimates from the cost table (decision record v2 §9) and the Erlang sizing (optimizer_v1 §4); the predicted usage comes from the random forest.</p>
+    <p class="hint flush">Estimates from the cost table (notes and concepts/charging_cost_table.md) and the Erlang sizing (optimizer_v1 §4); the predicted usage comes from the random forest.</p>
     <dl class="pick-facts">
       <dt>Type <button class="info" type="button" data-info="dc_reason">i</button></dt><dd>${escapeHtml(reasonText(pick))}</dd>
       <dt>Nearby</dt><dd>${num(row[C.col.residents_1km])} residents within 1 km · ${num(row[C.col.destinations_500m])} destinations within 500 m</dd>
