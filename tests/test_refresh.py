@@ -1,0 +1,325 @@
+"""Server refresh (src/refresh.py), release checks (src/release_checks.py) and automatic tables (src/load_database.py).
+
+The pipeline steps are replaced by a stand-in that writes small valid files, so these tests need no data and no
+network. Tests that switch the `current` link need symbolic links (Linux, the Docker image, CI); on Windows without
+the right to create them they are skipped.
+"""
+import json
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pandas as pd
+import pytest
+import sklearn
+
+import load_database as LD
+import refresh as RF
+import release_checks as RC
+
+APP_VERSION = RC.app_data_version(Path("app/app.js"))
+
+
+def _symlinks_work(tmp_path):
+    try:
+        os.symlink(tmp_path, tmp_path / "probe", target_is_directory=True)
+        return True
+    except OSError:
+        return False
+
+
+@pytest.fixture
+def store(tmp_path, monkeypatch):
+    if not _symlinks_work(tmp_path):
+        pytest.skip("symbolic links are not allowed here (Windows without developer mode)")
+    monkeypatch.setattr(RF, "LOG_DIR", tmp_path / "logs")
+    monkeypatch.setattr(RF, "MIN_FREE_GB", 0)
+    monkeypatch.setattr(RF, "NOTIFY_URL", "")
+    return RF.Store(tmp_path / "data-root")
+
+
+# ---------------------------------------------------------------------------
+# A minimal but complete data/processed folder
+# ---------------------------------------------------------------------------
+
+
+def _json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def write_file(processed: Path, name: str, rows: int = 100, occ: float = 0.2) -> None:
+    path = processed / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if name == "ladesaeulen.json":
+        _json(path, {"columns": ["id", "Breitengrad", "Längengrad"], "rows": [[i, 48.5, 9.0] for i in range(rows)]})
+    elif name.startswith("app/"):
+        _json(path, {"meta": {"version": APP_VERSION}, "columns": ["a"], "rows": [[i] for i in range(rows)]})
+    elif name == "model/model_meta.json":
+        _json(path, {"sklearn": sklearn.__version__, "main_variant": "monotone_weighted", "generated": "2026-12-10"})
+    elif name.endswith(".joblib"):
+        path.write_bytes(b"trained forest")
+    elif name == "model/candidate_predictions.parquet":
+        pd.DataFrame({"cand_id": range(rows), "occ": [occ] * rows}).to_parquet(path)
+    elif name.endswith(".parquet"):
+        pd.DataFrame({"x": range(rows)}).to_parquet(path)
+    elif name.endswith(".geojson"):
+        _json(path, {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "geometry": {"type": "Point", "coordinates": [9.0, 48.5]}, "properties": {"i": i}}
+            for i in range(rows)]})
+    else:
+        _json(path, {"columns": ["a"], "rows": [[i] for i in range(rows)]})
+
+
+ALL_FILES = sorted(set(RC.APP_FILES + RC.LAYER_FILES + RC.TRAINING_FILES + RC.MODEL_FILES + list(RF.REFRESHED_OUTPUTS)
+                       + RF.RESCORED + ["model/rf_monotone_weighted.joblib"]))
+
+
+def write_all(processed: Path, only_missing: bool = False, **options) -> list[str]:
+    written = []
+    for name in ALL_FILES:
+        if not (only_missing and (processed / name).exists()):
+            write_file(processed, name, **options)
+            written.append(name)
+    return written
+
+
+def online_release(store: RF.Store, name="2026-10-01_0300", register_date="2026-09-01") -> Path:
+    release = store.releases / name
+    write_all(release / "data" / "processed")
+    _json(release / "docs" / "results" / "metrics.json", {"cv": {}})
+    _json(release / "release.json", {"release": name, "created": "2026-10-01T03:00:00+02:00", "kind": "import",
+                                      "register": {"date": register_date}})
+    store.publish(release)
+    return release
+
+
+@pytest.fixture
+def fake_pipeline(monkeypatch):
+    """Stand-in for the pipeline: records which files were missing when a step ran, then writes them."""
+    calls = {"steps": [], "rebuilt": [], "env": None}
+
+    def run_step(step, cwd, env, log):
+        calls["steps"].append(step)
+        calls["env"] = env
+        calls["rebuilt"] += write_all(Path(cwd) / "data" / "processed", only_missing=True)
+        return 0.0
+
+    monkeypatch.setattr(RF, "run_step", run_step)
+    monkeypatch.setattr(RF, "discover_register", lambda: ("https://example.org/Ladesaeulenregister_2026-12-08.csv",
+                                                          "2026-12-08"))
+    return calls
+
+
+# ---------------------------------------------------------------------------
+# Register discovery and schedule
+# ---------------------------------------------------------------------------
+
+
+def test_newest_register_picks_latest_date_and_resolves_links():
+    page = ('<a href="/files/Ladesaeulenregister_BNetzA_2026-09-01.csv">old</a>'
+            '<a href="https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.csv">new</a>'
+            '<a href="https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.xlsx">excel</a>')
+    url, date = RF.newest_register(page, base="https://www.example.de/page.html")
+    assert (url, date) == ("https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.csv", "2026-12-08")
+    url, _ = RF.newest_register(page.split("<a href=\"https")[0], base="https://www.example.de/page.html")
+    assert url == "https://www.example.de/files/Ladesaeulenregister_BNetzA_2026-09-01.csv"
+
+
+def test_newest_register_without_link_raises():
+    with pytest.raises(ValueError):
+        RF.newest_register("<html>no csv here</html>")
+
+
+def test_refresh_is_due_only_after_interval_at_refresh_hour(store, monkeypatch):
+    monkeypatch.setattr(RF, "REFRESH_INTERVAL_DAYS", 61)
+    monkeypatch.setattr(RF, "REFRESH_HOUR", 3)
+    online_release(store)  # created 1 Oct 2026, 03:00
+    tz = RF.TIMEZONE
+    assert not RF.is_due(store, datetime(2026, 11, 30, 3, 5, tzinfo=tz))[0]  # 60 days
+    assert not RF.is_due(store, datetime(2026, 12, 1, 2, 0, tzinfo=tz))[0]  # day 61, before 03:00
+    assert RF.is_due(store, datetime(2026, 12, 1, 3, 5, tzinfo=tz))[0]
+    assert RF.is_due(store, datetime(2026, 12, 20, 3, 5, tzinfo=tz))[0]  # missed runs are caught up, at night
+    store.write_status(last_attempt="2026-12-20T03:00:00+01:00", state="failed")
+    assert not RF.is_due(store, datetime(2026, 12, 20, 3, 30, tzinfo=tz))[0]  # one attempt per day
+    assert RF.is_due(store, datetime(2026, 12, 21, 3, 5, tzinfo=tz))[0]
+
+
+def test_nothing_online_is_never_due(tmp_path):
+    assert RF.is_due(RF.Store(tmp_path), datetime.now(RF.TIMEZONE)) == (False, "nothing online yet")
+
+
+# ---------------------------------------------------------------------------
+# Full refresh with the stand-in pipeline
+# ---------------------------------------------------------------------------
+
+
+def test_refresh_rebuilds_changing_sources_keeps_model_and_goes_online(store, fake_pipeline):
+    before = online_release(store)
+    frozen = {n: RC.sha256(before / "data/processed" / n) for n in RC.TRAINING_FILES + RC.model_files(before / "data/processed")}
+
+    release = RF.refresh(store, retrain=False, use_db=False)
+
+    assert store.current() == release != before
+    assert fake_pipeline["steps"] == ["extract", "prepare", "predict", "optimize", "app_data"]
+    assert fake_pipeline["env"]["CHARGERS_URL"].endswith("2026-12-08.csv")
+    rebuilt = set(fake_pipeline["rebuilt"])
+    assert set(RF.REFRESHED_OUTPUTS) <= rebuilt and set(RF.RESCORED) <= rebuilt and set(RC.APP_FILES) <= rebuilt
+    assert not rebuilt & set(frozen)  # the trained model and its training data were never deleted
+    for name, digest in frozen.items():
+        assert RC.sha256(release / "data/processed" / name) == digest
+    manifest = json.loads((release / "release.json").read_text(encoding="utf-8"))
+    assert manifest["register"]["date"] == "2026-12-08" and manifest["model"]["retrained_now"] is False
+    assert not (release / "data" / "raw").exists()  # downloads are deleted after the run
+    assert json.loads(store.public_status.read_text())["release"] == release.name
+
+
+def test_same_register_date_keeps_the_register(store, fake_pipeline):
+    online_release(store, register_date="2026-12-08")
+    RF.refresh(store, use_db=False)
+    assert "ladesaeulen.json" not in fake_pipeline["rebuilt"]
+    assert "CHARGERS_URL" not in fake_pipeline["env"]
+
+
+def test_broken_download_is_not_published(store, fake_pipeline, monkeypatch):
+    before = online_release(store)
+
+    def broken_step(step, cwd, env, log):
+        processed = Path(cwd) / "data" / "processed"
+        if step == "extract":
+            write_file(processed, "parkplaetze_kombiniert_bw.geojson", rows=10)  # 90 % of the parking sites lost
+        write_all(processed, only_missing=True)
+        return 0.0
+
+    monkeypatch.setattr(RF, "run_step", broken_step)
+    with pytest.raises(RF.RefreshError, match="parkplaetze_kombiniert_bw.geojson"):
+        RF.refresh(store, use_db=False)
+    assert store.current() == before
+    assert store.read_status()["state"] == "failed"
+    assert not list(store.releases.glob("*.partial")) and store.complete_releases() == [before]
+
+
+def test_failing_step_keeps_the_current_release(store, monkeypatch):
+    before = online_release(store)
+    monkeypatch.setattr(RF, "discover_register", lambda: (_ for _ in ()).throw(OSError("offline")))
+
+    def failing(step, cwd, env, log):
+        raise RF.RefreshError(f"step {step} failed (exit code 1)")
+
+    monkeypatch.setattr(RF, "run_step", failing)
+    with pytest.raises(RF.RefreshError):
+        RF.refresh(store, use_db=False)
+    assert store.current() == before
+
+
+def test_cleanup_keeps_newest_releases_and_rollback_goes_back(store, fake_pipeline, monkeypatch):
+    monkeypatch.setattr(RF, "KEEP_RELEASES", 2)
+    first = online_release(store)
+    second = RF.refresh(store, use_db=False)
+    third = RF.refresh(store, use_db=False)
+    assert store.complete_releases() == [second, third] and not first.exists()
+    assert RF.rollback(store, use_db=False) == second and store.current() == second
+    with pytest.raises(RF.RefreshError):
+        RF.rollback(store, use_db=False)
+
+
+def test_run_killed_from_outside_is_cleaned_up(store):
+    before = online_release(store)
+    (store.releases / "2026-12-14_2202.partial" / "data" / "raw").mkdir(parents=True)  # what a killed run leaves
+    store.write_status(state="running", kind="refresh", last_attempt="2026-12-14T22:02:50+01:00")
+
+    assert RF.recover_interrupted(store) is True
+    assert store.read_status()["state"] == "interrupted"
+    assert not list(store.releases.glob("*.partial")) and store.current() == before
+    assert RF.recover_interrupted(store) is False  # nothing left to do
+
+
+def test_import_needs_the_training_data(store, fake_pipeline, tmp_path):
+    team = tmp_path / "team" / "data"
+    write_all(team / "processed")
+    (team / "processed" / "auslastung_stundenprofil_bw.json").unlink()
+    with pytest.raises(RF.RefreshError, match="auslastung_stundenprofil_bw.json"):
+        RF.import_release(store, team.parent, use_db=False)
+    assert store.current() is None
+
+
+def test_import_copies_static_inputs_but_not_downloads_or_history(store, fake_pipeline, tmp_path):
+    team = tmp_path / "team" / "data"
+    write_all(team / "processed")
+    for name in ("vg250.zip", "kba_pkw_elektro_gitterzellen_2025.csv", "baden-wuerttemberg-latest.osm.pbf",
+                 "Ladesaeulenregister_BNetzA_2026-09-01.csv"):
+        (team / "raw").mkdir(parents=True, exist_ok=True)
+        (team / "raw" / name).write_bytes(b"x")
+    (team / "raw" / "historie").mkdir()
+    (team / "raw" / "historie" / "202605.csv.gz").write_bytes(b"x")
+
+    release = RF.import_release(store, team.parent, use_db=False)
+
+    assert store.current() == release
+    assert sorted(p.name for p in store.static_raw.iterdir()) == ["kba_pkw_elektro_gitterzellen_2025.csv", "vg250.zip"]
+    assert "analyze" not in fake_pipeline["steps"]  # the model in the folder is used, not retrained
+
+
+# ---------------------------------------------------------------------------
+# Release checks
+# ---------------------------------------------------------------------------
+
+
+def test_checks_pass_on_a_complete_release(tmp_path):
+    write_all(tmp_path)
+    assert [c for c in RC.check_files(tmp_path) if c[0] == RC.ERROR] == []
+    assert RC.check_app_version(tmp_path, Path("app/app.js")) == []
+    assert RC.check_register_in_bw(tmp_path) == [] and RC.check_predictions(tmp_path) == []
+    assert RC.check_sklearn(tmp_path) == []
+
+
+def test_checks_find_problems(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    write_all(old)
+    write_all(new)
+    write_file(new, "app/candidates.json")
+    _json(new / "app" / "cells.json", {"meta": {"version": -1}, "rows": []})
+    _json(new / "ladesaeulen.json", {"columns": ["Breitengrad", "Längengrad"], "rows": [[52.5, 13.4]] * 100})
+    write_file(new, "model/candidate_predictions.parquet", occ=1.7)
+    write_file(new, "poi_osm_bw.geojson", rows=50)
+    (new / "model" / "rf_monotone_weighted.joblib").write_bytes(b"another forest")
+
+    assert "app/cells.json" in RC.check_app_version(new, Path("app/app.js"))[0][1]
+    assert "outside Baden-Württemberg" in RC.check_register_in_bw(new)[0][1]
+    assert "outside 0..1" in RC.check_predictions(new)[0][1]
+    drop = RC.check_row_counts(new, old, ["poi_osm_bw.geojson", "kreise_bw.geojson"], 0.2)
+    assert len(drop) == 1 and "poi_osm_bw.geojson" in drop[0][1] and drop[0][0] == RC.ERROR
+    changed = RC.check_unchanged(new, old, RC.model_files(new), "the trained model")
+    assert "rf_monotone_weighted.joblib" in changed[0][1]
+
+
+def test_retrained_model_must_not_rank_worse(tmp_path):
+    def metrics(folder, ac, dc):
+        _json(folder / "metrics.json", {"cv": {cls: {"monotone_weighted": {"spearman": {"mean": v}}}
+                                               for cls, v in (("AC", ac), ("DC", dc))}})
+    metrics(tmp_path / "old", 0.47, 0.40)
+    metrics(tmp_path / "ok", 0.45, 0.41)
+    metrics(tmp_path / "bad", 0.30, 0.41)
+    assert RC.check_retrained(tmp_path / "ok", tmp_path / "old", "monotone_weighted", 0.05) == []
+    bad = RC.check_retrained(tmp_path / "bad", tmp_path / "old", "monotone_weighted", 0.05)
+    assert len(bad) == 1 and "AC" in bad[0][1]
+
+
+# ---------------------------------------------------------------------------
+# Automatic tables in the database loader
+# ---------------------------------------------------------------------------
+
+
+def test_generic_tables_for_new_files(tmp_path):
+    write_file(tmp_path, "app/candidates.json")
+    _json(tmp_path / "app" / "defaults.json", {"meta": {"version": 4}, "budget": 1})
+    write_file(tmp_path, "model/site_features.parquet", rows=7)
+    (tmp_path / "model" / "rf_x.joblib").write_bytes(b"binary")
+    write_file(tmp_path, "historie_parquet/202605.parquet")
+
+    extra, left_out = LD.generic_sources(tmp_path, [])
+    tables = {t.name: t for source in extra for t in source.build()}
+    assert set(tables) == {"app_candidates", "app_defaults", "model_site_features"}
+    assert tables["app_candidates"].row_count == 100 and tables["model_site_features"].row_count == 7
+    assert tables["app_defaults"].columns == ["document"] and tables["app_defaults"].types == ["jsonb"]
+    assert {p.name for p in left_out} == {"rf_x.joblib", "202605.parquet"}

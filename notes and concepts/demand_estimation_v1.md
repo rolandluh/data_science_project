@@ -271,7 +271,7 @@ Moved to `optimizer_v1.md` §3.
 | Ramp-up handling | Station age feature; test sites ≥ 60 days old | Sensitivity with / without filter (568 test sites if filtered) |
 | Batch-registered / company / dealer sites | Flag, run with and without | Check whether they are public |
 | 923 feed stations with no register match | Keep in CV, exclude from the new-site test | How many have early first-seen dates |
-| Sample weights by valid days (√days) | Leaning yes | CV comparison |
+| Sample weights by valid days (√days) | ✅ Yes, decided 9 Dec 2026 (v2 §5) | CV comparison |
 | Zensus file resolution | 100 m hoped | Inspect after download |
 | Discounter tagging in OSM | `shop=supermarket` + brand | Inspect extract |
 | Feature list and preprocessing | Frozen v1 list from data on disk (including re-extracts from the local OSM file, §4) plus the Zensus downloads; one disc buffer per group as in §4; no correlation pruning; NaN only for "not published", 0 for "none present"; one shared feature function for sites, candidates and cells; unit test for train / score consistency (default, veto welcome) | Veto, or problems in the consistency test |

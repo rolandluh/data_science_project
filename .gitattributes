@@ -1,0 +1,9 @@
+# Files that run on the Linux server must keep Unix line endings, also when checked out on Windows
+*.sh              text eol=lf
+Dockerfile        text eol=lf
+docker-compose.yml text eol=lf
+deploy/*          text eol=lf
+deploy/.env.example text eol=lf
+
+# Never touch line endings of documents
+*.pdf binary

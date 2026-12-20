@@ -1,0 +1,55 @@
+# Tests and Docker build on every pull request; after a merge into main, the server is updated (deploy/update.sh).
+# The deploy job only runs when these repository secrets exist (Settings -> Secrets and variables -> Actions):
+#   DEPLOY_HOST         server address
+#   DEPLOY_USER         SSH user on the server (e.g. root or a user in the docker group)
+#   DEPLOY_SSH_KEY      private key of a key pair whose public key is in the user's ~/.ssh/authorized_keys
+#   DEPLOY_KNOWN_HOSTS  output of `ssh-keyscan <server>` (pins the server's identity)
+# The data refresh itself does not depend on GitHub: the scheduler container runs it on the server.
+name: test-and-deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the server image
+        run: docker build -t ev-charging-app:ci .
+      - name: Run the tests inside the image
+        # tests/test_features.py needs the real data/processed files, which are not in git; it runs on team computers
+        run: docker run --rm ev-charging-app:ci python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_features.py
+      - name: Check docker-compose.yml
+        run: |
+          cp deploy/.env.example .env
+          docker compose config --quiet
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - name: Skip when no server is configured
+        if: env.DEPLOY_HOST == ''
+        run: echo "No DEPLOY_HOST secret, nothing to deploy."
+      - name: Update the server
+        if: env.DEPLOY_HOST != ''
+        env:
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key "$DEPLOY_USER@$DEPLOY_HOST" "cd /opt/ev-charging && bash deploy/update.sh"
