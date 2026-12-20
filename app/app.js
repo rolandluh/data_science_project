@@ -9,7 +9,7 @@ import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, dis
 
 const DATA = "../data/processed/app/";
 const LOAD_ID = Date.now();
-const DATA_VERSION = 4; // must match APP_DATA_VERSION in src/app_data.py
+const DATA_VERSION = 5; // must match APP_DATA_VERSION in src/app_data.py
 const FILES = ["candidates", "cells", "stations", "overused", "sizing", "scenarios", "defaults", "places"];
 const TYPES = ["AC", "DC"];
 // Detailed cost table: [key in build_types, label, display factor (stored value x factor = shown value), step]
@@ -189,7 +189,7 @@ const markers = new Map(); // candidate id -> pick marker
 let D = null; // all loaded files
 let C = null; // candidates as typed arrays
 let kreisFeatures = []; // index-aligned with D.candidates.kreise
-let kreisGrowth = null; // { Kreis index: { "2030": factor, "2035": factor } } from scenarios.json, null without the StandortTOOL file
+let kreisGrowth = null; // { Kreis index: { "2030": factor, "2035": factor } } from scenarios.json, null without the scenario workbook
 let SLOTS = null; // { AC, DC }: 48 hour slots of the Erlang sizing (sizing.json)
 const curveCache = new Map(); // candidate id -> served curves (js/optimizer.js curvesFor); cleared when the area changes
 const places = new Map(); // datalist label -> [lat, lon]
@@ -429,6 +429,9 @@ function setCenter(latlng, label) {
   schedule();
 }
 
+// Lifetime used in the flat-rate growth note: the longest of the chosen charger types (both types before a choice)
+const growthYears = () => Math.round(Math.max(...(activeTypes().length ? activeTypes() : TYPES).map((t) => state.cost[t].lifetime)));
+
 function readInputs() {
   const previousRadius = state.radiusKm;
   state.areaMode = radioValue("area-mode");
@@ -443,8 +446,8 @@ function readInputs() {
   byId("growth-rate-field").hidden = Boolean(kreisGrowth);
   byId("growth-rate").disabled = !state.growth.on;
   byId("growth-note").textContent = !state.growth.on ? "Off: every year has today's predicted demand."
-    : kreisGrowth ? "Each site's demand grows with its Kreis scenario factor (StandortTOOL), interpolated per year."
-      : `Demand per point grows ${num(state.growth.rate * 100, 1)} % per year (×${num((1 + state.growth.rate) ** 8, 2)} after 8 years). A scenario, not a forecast.`;
+    : kreisGrowth ? "Each site's demand changes with its Kreis scenario factor for 2030 and 2035 (StandortTOOL demand ÷ supply trend), interpolated per year. A scenario, not a forecast."
+      : `Demand per point grows ${num(state.growth.rate * 100, 1)} % per year (×${num((1 + state.growth.rate) ** growthYears(), 2)} after ${growthYears()} years). A scenario, not a forecast.`;
   const lowConfKm = Math.max(0.1, numberOf(byId("lowconf-km"), D.candidates.meta.low_confidence_m / 1000));
   if (lowConfKm !== state.lowConfKm || !state.lowCount) {
     state.lowConfKm = lowConfKm;
@@ -829,13 +832,13 @@ function pointIcons(pick) {
   return `<span class="point-icons" aria-hidden="true">${'<i></i>'.repeat(Math.min(pick.points, 40))}</span>`;
 }
 
-// Demand and served hours over the lifetime (year 1, 2030 if inside the lifetime, last year) from the cached curves
+// Demand and served hours over the lifetime (year 1, 2030 and 2035 if inside the lifetime, last year) from the cached curves
 function lifetimeTable(pick) {
   const s = settingsFor(pick.type, 0);
   const e = curvesFor(candidateInput(pick.i), s);
   const K = e.nTop + 1;
   const L = e.g.length;
-  const years = [...new Set([0, 2030 - BASE_YEAR - 1, L - 1])].filter((t) => t >= 0 && t < L).sort((a, b) => a - b);
+  const years = [...new Set([0, 2030 - BASE_YEAR - 1, 2035 - BASE_YEAR - 1, L - 1])].filter((t) => t >= 0 && t < L).sort((a, b) => a - b);
   const cell = (t) => e.curves[t * K + pick.points];
   return `<table class="demand-table">
       <caption>Demand over the lifetime <button class="info" type="button" data-info="demand_years">i</button></caption>

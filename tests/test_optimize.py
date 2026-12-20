@@ -97,6 +97,54 @@ def test_kreis_growth_interpolation():
     assert O.growth_path(3, GROWTH_OFF).tolist() == [1, 1, 1]
 
 
+def _workbook(path, rows):
+    import pandas as pd  # noqa: PLC0415
+    cols = ["ars", "kreis", "factor_2030", "factor_2035", "factor_state_supply_2030", "factor_state_supply_2035",
+            "points_total_2026", "points_added_per_year"]
+    pd.DataFrame(rows, columns=cols).to_excel(path, sheet_name="kreise", index=False)
+    return path
+
+
+def test_kreis_factors_from_workbook(tmp_path):
+    path = _workbook(tmp_path / "f.xlsx", [["08", "Baden-Württemberg", 0.85, 1.09, 0.85, 1.09, 60000, 5860.4],
+                                           ["08111", "Stuttgart", 0.6852, 0.6912, 0.7112, 0.75, 3000, 200],
+                                           ["08416", "Tübingen", 1.2, 1.5, 1.1, 1.4, 900, 80]])
+    own = O.kreis_factors(["08111", "08416"], "kreis", path)
+    assert own == {"08111": {"2030": 0.685, "2035": 0.691}, "08416": {"2030": 1.2, "2035": 1.5}}  # state row dropped
+    assert O.kreis_factors(None, "state", path)["08111"] == {"2030": 0.711, "2035": 0.75}
+    assert O.supply_summary(path) == {"points_2026": 60000, "added_per_year": 5860, "trend_years": P.SUPPLY_TREND_YEARS,
+                                      "trend": P.KREIS_SUPPLY_TREND}
+    with pytest.raises(ValueError, match="lacks 1 BW Kreise"):
+        O.kreis_factors(["08111", "08999"], "kreis", path)
+    with pytest.raises(ValueError, match="must be 'kreis' or 'state'"):
+        O.kreis_factors(None, "bw", path)
+    assert O.kreis_factors(None, "kreis", tmp_path / "missing.xlsx") is None  # flat rate fallback
+
+
+def test_kreis_factors_reject_missing_or_non_positive(tmp_path):
+    path = _workbook(tmp_path / "f.xlsx", [["08111", "Stuttgart", 0.0, 0.69, 0.71, 0.75, 3000, 200]])
+    with pytest.raises(ValueError, match="positive"):
+        O.kreis_factors(None, "kreis", path)
+
+
+def test_break_even_uses_the_median_kreis():
+    c = O.cost_settings("AC")
+    factors = {"a": {"2030": 0.6, "2035": 0.8}, "b": {"2030": 0.9, "2035": 1.1}, "c": {"2030": 1.5, "2035": 2.0}}
+    with_factors = O.break_even_occupancy(c, SLOTS, {"on": True, "rate": 0.05, "factors": factors})
+    median_only = O.break_even_occupancy(c, SLOTS, {"on": True, "rate": 0.05, "factors": {"b": factors["b"]}})
+    flat = O.break_even_occupancy(c, SLOTS, GROWTH_5)
+    assert with_factors == pytest.approx(median_only) and with_factors != pytest.approx(flat)
+
+
+@pytest.mark.skipif(not P.FUTURE_FACTORS_XLSX.exists(), reason="scenario workbook not built")
+def test_real_workbook_covers_every_kreis():
+    import geopandas as gpd  # noqa: PLC0415
+    ags = gpd.read_file(P.PROCESSED / "kreise_bw.geojson")["AGS"] if (P.PROCESSED / "kreise_bw.geojson").exists() else None
+    factors = O.kreis_factors(ags)
+    assert len(factors) == 44
+    assert all(0.3 < f[str(y)] < 3 for f in factors.values() for y in P.SCENARIO_YEARS)  # plausible range
+
+
 def test_best_size_is_argmax_npv_and_ties_take_smaller():
     s = _settings(cost={**O.cost_settings("DC")}, slots=O.hour_slots(PEAKY, "DC"), maxPoints=12)
     cands = [{"id": i, "lat": 48.5, "lon": 9.0, "demand": d} for i, d in enumerate([5.0, 30.0, 80.0, 200.0])]

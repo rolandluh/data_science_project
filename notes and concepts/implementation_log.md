@@ -210,10 +210,38 @@ Brings the code to `optimizer_v1.md` §4–§8 as agreed with the supervisor. De
   DC site now fills the 12-point cap, so there is no expansion year). 64 tests pass, 9 skipped (symbolic links on
   Windows).
 
+## Kreis scenario factors as model input, lifetime 10 years (20 Dec 2026)
+
+Decided 20 Dec 2026: the 2030 / 2035 Kreis factors (`optimizer_v1.md` §7) replace the flat 5 % per year growth in
+sizing, lifetime profit and ranking; each Kreis's own supply trend; lifetime 10 years for AC and DC (was 8).
+
+- `src/params.py`: `LIFETIME_YEARS` 10 / 10; `FUTURE_FACTORS_XLSX`, `KREIS_SUPPLY_TREND = "kreis"`;
+  `SENSITIVITY_GROWTH` [5 %, 10 %]; `SCENARIO_YEARS` and `SUPPLY_TREND_YEARS` now also feed `src/build_future_factors.py`.
+- `src/optimize.py`: `kreis_factors()` reads sheet `kreise` of `data/processed/future_demand_now_bw.xlsx`
+  (`factor_2030` / `factor_2035`, state row dropped, every candidate Kreis must be present, factors must be positive).
+  Without the workbook: warning and flat 5 %. Replaces the never-created `data/raw/standorttool_kreise.csv` and the
+  register-based state supply trend. Sensitivity report: new row with the state supply trend, flat 5 % and 10 % rows.
+  Break-even with Kreis factors uses the median factor per year (it fell back to 5 % before, as it has no Kreis).
+- `src/app_data.py`: `APP_DATA_VERSION` 5 (`app/app.js` `DATA_VERSION` 5); `scenarios.json` gets the 44 factors and
+  `supply` from the workbook. Page: demand table adds 2035, flat-rate note uses the lifetime instead of a fixed 8,
+  help texts updated.
+- Rerun `--rebuild --from optimize` (6.1 min) and `--only evaluate`. Whole BW, placeholder budgets: AC 1,856 profitable
+  (5 % and 10 years: 7,751; 5 % and 8 years before: 2,107), 45 picks, break-even 19.6 %; DC 5,063 profitable (5,520;
+  5,477), 12 picks, break-even 7.0 %. Separating the two changes (8 → 10 years with 5 %: AC 2,107 → 7,751 profitable;
+  5 % → Kreis factors at 10 years: 7,751 → 1,856): the longer lifetime raises profitability, the factors lower it,
+  because demand per point falls until about 2033 in the median Kreis. Sizes stay at 2. 33 % (AC) and 42 % (DC) of
+  the picks are the same as with 5 %.
+- Backtest (flat 5 %: the new-site test sites carry no Kreis), share of picks profitable with their observed
+  occupancy, model vs random: AC 49 % vs 25 % (was 35 / 19), DC 91 % vs 73 % (was 82 / 63); the higher shares come
+  from the longer lifetime.
+- Tests: Kreis factors from a test workbook (state row, supply variants, missing Kreis, non-positive factors, missing
+  file), the real workbook covers all 44 Kreise, break-even uses the median Kreis. 68 pass, 9 skipped.
+
 ## Open points for the team
 
 1. Sizes stay at 2 almost everywhere with the current costs and predictions (see above). Expected given the costs,
    but worth discussing: is a pair of AC points really €2,000 per year, and does the model's shrinking of high
    predictions hide sites that would need 4?
-2. 2030 / 2035 factors: add `data/raw/standorttool_kreise.csv` by hand if wanted (replaces the flat 5 % growth).
+2. 2030 / 2035 factors are in use (20 Dec 2026). `data/raw/standorttool_kreise_bw_raw.csv` is needed to rebuild the
+   workbook; share it with `data/` so everyone can rerun `src/build_future_factors.py`.
 3. Hosting not started (not needed for now).
