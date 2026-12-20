@@ -1,0 +1,50 @@
+# Web server of the hosted app (docker-compose.yml, service "web"). Guide: docs/deployment.md
+#
+# SITE_ADDRESS (in .env): a domain such as ev.example.de gives automatic HTTPS (Let's Encrypt; the domain's DNS record
+# must point at the server). Left empty, the site runs on plain HTTP at the server's IP address (":80").
+
+{$SITE_ADDRESS::80} {
+	encode zstd gzip
+
+	# Frontend errors: the pages post them here, src/serve.py writes them to logs/error.log
+	handle /log-error {
+		reverse_proxy errorlog:8000
+	}
+
+	# Refresh status for monitoring: release online, data dates, next refresh (no paths or error text)
+	handle /status.json {
+		root * /srv/ev-data/public
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# Data of the release that is online. "current" is a link that src/refresh.py switches in one step after a
+	# release passed its checks. Only the JSON / GeoJSON files the pages read are public: no model files,
+	# no Parquet tables, no raw data.
+	handle_path /data/processed/* {
+		root * /srv/ev-data/current/data/processed
+		@private not path *.json *.geojson
+		respond @private 404
+		@model path /model/*
+		respond @model 404
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	# Pages: recommender (app/), data explorer (explorer/), concept mock-up (mockup/)
+	handle {
+		redir / /app/ 302
+		root * /srv/site
+		header Cache-Control "no-cache"
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	log {
+		output stdout
+	}
+}

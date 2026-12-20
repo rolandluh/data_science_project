@@ -1,0 +1,3 @@
+# Extra packages of the server image (Dockerfile), on top of requirements.txt
+psycopg[binary]>=3.2   # Postgres driver for src/load_database.py
+tzdata                 # time zones for the scheduler (Europe/Berlin) in the slim image

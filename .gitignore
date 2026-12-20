@@ -23,3 +23,8 @@ logs/
 # Claude Code personal settings
 CLAUDE.local.md
 .claude/settings.local.json
+
+# Deployment: server settings and the team data folder copied to the server
+.env.*
+!deploy/.env.example
+seed/
