@@ -38,12 +38,13 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 | `save_ev_population_grid()` | `ev_bevoelkerung_500m_bw.json` | 5 km EV share × Zensus 500 m residents (population-weighted) |
 | `save_demand_gap_grid()` | `nachfrage_luecke_500m_bw.json` | Supply gap: public EV demand within 1.5 km / register charging points within 1.5 km (no point counts as one). Public demand = EV index × (1 − 0.9 × share of dwellings in 1–2-family houses), Zensus 2022 dwellings by building type (downloaded). Rate 0.9 calibrated against station occupancy: `src/sensitivity_home_charging.py`, `docs/sensitivity_home_charging_rate.md` |
 | `save_income_population_grid()` | `einkommen_500m_bw.json` | BA median wage (1 km → 5 km → district fallback) + employees split by residents (`Grunddaten-regionale-Entgelte.zip` and `entgelt_kreise_wohnort_202512.xlsx`, added by hand) |
+| `save_census_grid()` | `zensus_merkmale_500m_bw.json` | Zensus 2022 100 m grids (6 downloads): average age, share 65+ / under 18, household size, living space per person, net rent per m²; resident-weighted to 500 m, 1 km value where 100 m is withheld. `census` feature group |
 | `save_parking()` | `parkplaetze_bw.geojson` | MobiData BW (off-street + street) |
 | `save_osm_parking()` | `parkplaetze_osm_bw.geojson` | OpenStreetMap (Overpass API, `amenity=parking`) |
 | `save_combined_parking()` | `parkplaetze_kombiniert_bw.geojson` | OSM parking as base, MobiData attributes joined via `sjoin_nearest` within 10 m, unmatched MobiData sites appended (`source` = `osm`, `mobidata`, `osm+mobidata`) |
 | `save_osm_roads()` | `strassen_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): motorway, trunk, primary |
 | `save_osm_road_points()` | `strassenpunkte_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): junctions, rest areas, services |
-| `save_osm_pois()` | `poi_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): supermarket, retail, office, industrial, hospital, university |
+| `save_osm_pois()` | `poi_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): supermarket, retail, office, industrial, hospital, university; since 21 Dec 2026 also rail_station, park_ride, leisure, tourism, fuel, food (`destinations_extra` feature group). Deduplicated: a point inside a same-category area is dropped; pieces of fuel stations, P+R, rail stations, hospitals and universities are merged (`OSM_MERGE_M`) |
 | `save_osm_substations()` | `umspannwerke_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): `power=substation` |
 | `save_osm_power_lines()` | `stromleitungen_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): `power=line` ways; `max_voltage_kv` parsed from `voltage` |
 | `save_historic_stations()` | `historie_bw.geojson` | MobiData BW history snapshot |
@@ -55,7 +56,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 
 ## Model pipeline (`src/run_pipeline.py`)
 
-Every tunable value lives in `src/params.py`; each block there names the rerun command. Model outputs go to `data/processed/model/`, browser files to `data/processed/app/`, reports to `docs/results/`.
+Every tunable value lives in `src/params.py`; each block there names the rerun command. Feature groups `census` and `destinations_extra` (switched on 21 Dec 2026) enter the model through `params.EXTRA_FEATURE_GROUPS`; `src/check_new_features.py` writes their value check to `docs/results/new_features_check.md`. Model outputs go to `data/processed/model/`, browser files to `data/processed/app/`, reports to `docs/results/`.
 
 | Step | Output | Content |
 |---|---|---|

@@ -26,6 +26,11 @@ COMPETITION_DIRECTION = {
     "dist_station_m": 1, "dist_dc_station_m": 1,
 }
 PARKING_KINDS = ["surface", "street", "garage", "unknown"]
+# Optional feature groups (params.EXTRA_FEATURE_GROUPS) and their columns, in model order
+EXTRA_GROUP_COLUMNS = {
+    "census": [f"{c}_1km" for c in P.CENSUS_COLUMNS],
+    "destinations_extra": [f"poi_{c}_500m" for c in P.EXTRA_POI_CATEGORIES],
+}
 
 
 def _xy(lat, lon):
@@ -85,9 +90,18 @@ def load_register():
     return out
 
 
-def load_context():
-    """Read every feature source once; returns coordinates, values and KDTrees."""
-    ctx = {}
+def _groups(groups):
+    groups = list(P.EXTRA_FEATURE_GROUPS if groups is None else groups)
+    unknown = set(groups) - set(EXTRA_GROUP_COLUMNS)
+    if unknown:
+        raise ValueError(f"unknown feature groups {sorted(unknown)}; choose from {list(EXTRA_GROUP_COLUMNS)}")
+    return [g for g in EXTRA_GROUP_COLUMNS if g in groups]
+
+
+def load_context(groups=None):
+    """Read every feature source once; returns coordinates, values and KDTrees. `groups`: optional feature groups to
+    load (default params.EXTRA_FEATURE_GROUPS)."""
+    ctx = {"groups": _groups(groups)}
     pop = np.array(json.load(open(_require(P.PROCESSED / "bevoelkerung_500m.json"), encoding="utf-8")), float)
     ctx["cell_lat"], ctx["cell_lon"], ctx["cell_res"] = pop[:, 0], pop[:, 1], pop[:, 2]
     ctx["cell_xy"] = _xy(pop[:, 0], pop[:, 1])
@@ -105,13 +119,19 @@ def load_context():
     ctx["cell_evpub"] = grid("nachfrage_luecke_500m_bw.json", ["ev_public"])[:, 0]
     ctx["cell_income"] = grid("einkommen_500m_bw.json", ["median_income"])[:, 0]
     ctx["cell_ev"] = grid("ev_bevoelkerung_500m_bw.json", ["ev_index"])[:, 0]
+    if "census" in ctx["groups"]:
+        ctx["cell_census"] = grid("zensus_merkmale_500m_bw.json", P.CENSUS_COLUMNS)
 
     ev5 = gpd.read_file(_require(P.PROCESSED / "ev_anteil_5km_bw.geojson"))[["ev_share", "geometry"]]
     ctx["ev5"] = ev5.to_crs(P.METRIC_CRS)
 
     pois = gpd.read_file(_require(P.PROCESSED / "poi_osm_bw.geojson"))
     pois = pois[pois.geometry.notna()]
-    ctx["poi_trees"] = {c: KDTree(_geom_xy(pois[pois["category"] == c])) for c in P.POI_CATEGORIES
+    categories = P.POI_CATEGORIES + (P.EXTRA_POI_CATEGORIES if "destinations_extra" in ctx["groups"] else [])
+    missing = [c for c in P.EXTRA_POI_CATEGORIES if c in categories and not (pois["category"] == c).any()]
+    if missing:
+        raise ValueError(f"poi_osm_bw.geojson has no {missing}; delete it and run python src/extract.py again")
+    ctx["poi_trees"] = {c: KDTree(_geom_xy(pois[pois["category"] == c])) for c in categories
                         if (pois["category"] == c).any()}
 
     rp = gpd.read_file(_require(P.PROCESSED / "strassenpunkte_osm_bw.geojson"))
@@ -270,6 +290,14 @@ def location_features(lat, lon, ctx):
     f["substations_5km"] = ctx["substation_tree"].query_radius(xy, r=P.SUBSTATION_COUNT_M, count_only=True)
     f["dist_local_substation_m"] = _nearest(ctx["local_substation_tree"], xy)
     f["dist_hv_line_m"] = _nearest(ctx["hv_line_tree"], xy)
+    # Optional groups (params.EXTRA_FEATURE_GROUPS)
+    if "census" in ctx["groups"]:
+        for j, c in enumerate(P.CENSUS_COLUMNS):
+            f[f"{c}_1km"] = _radius_weighted_mean(ct, xy, ctx["cell_census"][:, j], ctx["cell_res"], P.RESIDENTS_M)
+    if "destinations_extra" in ctx["groups"]:
+        for c in P.EXTRA_POI_CATEGORIES:
+            tree = ctx["poi_trees"].get(c)
+            f[f"poi_{c}_500m"] = tree.query_radius(xy, r=P.DESTINATIONS_M, count_only=True) if tree else np.zeros(len(xy))
     return pd.DataFrame(f)
 
 
@@ -292,16 +320,17 @@ def build_features(points, ctx):
     X["fee_yes"] = np.where(points["fee"].to_numpy() == "unknown", np.nan, (points["fee"].to_numpy() == "yes").astype(float))
     for g in P.OPERATOR_GROUPS:
         X[f"op_{g}"] = (points["operator_group"].to_numpy() == g).astype(int)
-    return X[feature_columns()]
+    return X[feature_columns(ctx["groups"])]
 
 
-def feature_columns():
-    """Model feature names in a fixed order (the order of build_features)."""
+def feature_columns(groups=None):
+    """Model feature names in a fixed order (the order of build_features); `groups` as in load_context."""
     loc = (["residents_1km", "evs_1km", "house_share_1km", "income_1km", "ev_share_5km"]
            + [f"poi_{c}_500m" for c in P.POI_CATEGORIES]
            + ["dist_motorway_point_m", "dist_motorway_m", "dist_major_road_m", "major_road_len_1km_m",
               "points_500m", "points_1km", "points_5km", "kw_1km", "dist_station_m", "dist_dc_station_m",
-              "dist_substation_m", "substations_5km", "dist_local_substation_m", "dist_hv_line_m"])
+              "dist_substation_m", "substations_5km", "dist_local_substation_m", "dist_hv_line_m"]
+           + [c for g in _groups(groups) for c in EXTRA_GROUP_COLUMNS[g]])
     return (loc + ["is_dc", "age_days"] + [f"parking_{k}" for k in PARKING_KINDS] + ["fee_yes"]
             + [f"op_{g}" for g in P.OPERATOR_GROUPS])
 

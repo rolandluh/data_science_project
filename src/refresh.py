@@ -105,7 +105,13 @@ REGISTER_OUTPUTS = ("ladesaeulen.json", "nachfrage_luecke_500m_bw.json")
 # Raw files downloaded again every time (never kept in static-raw)
 DOWNLOADED_RAW = ("Ladesaeulenregister_*.csv", "parkplaetze_bw_wfs.csv", "baden-wuerttemberg-latest.osm.pbf")
 # Large downloads that never change (2020 boundaries, Zensus 2022): kept in static-raw after the first download
-CACHED_DOWNLOADS = ("vg250.zip", "zensus2022_bevoelkerung_gitter.zip", "zensus2022_wohnungen_gebaeudetyp.zip")
+CACHED_DOWNLOADS = ("vg250.zip", "zensus2022_bevoelkerung_gitter.zip", "zensus2022_wohnungen_gebaeudetyp.zip",
+                    # census attribute grids (extract.CENSUS_ATTRIBUTES)
+                    *(f"zensus2022_{name}.zip" for name in (
+                        "Durchschnittsalter_in_Gitterzellen", "Anteil_ab_65-jaehrige_in_Gitterzellen",
+                        "Anteil_unter_18-jaehrige_in_Gitterzellen", "Durchschnittliche_Haushaltsgroesse_in_Gitterzellen",
+                        "Durchschnittliche_Wohnflaeche_je_Bewohner_in_Gitterzellen",
+                        "Zensus2022_Durchschn_Nettokaltmiete")))
 NOT_IMPORTED = ("historie", "historie_parquet", "quick")  # weekly history (tens of GB) and quick test models
 # Model outputs rebuilt with the new data; everything else in model/ is the trained model (RC.model_files)
 RESCORED = ["model/candidates.parquet", "model/candidate_features.parquet", "model/cells.parquet",

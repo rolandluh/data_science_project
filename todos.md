@@ -12,8 +12,8 @@
 ## P1: data before modelling
 
 - [x] Rerun `save_demand_gap_grid()`: `Wohnungen_nach_Gebaeudetyp_Groesse.zip` and `nachfrage_luecke_500m_bw.json` are missing on this machine (the supply-gap baseline needs them).
-- [ ] Download the Zensus 2022 grids: average age, ownership rate, household size, share 65+ and under 18, living space per person (optional: net rent). Check the resolution per file.
-- [ ] OSM re-extracts from the local PBF: rail stations and P+R (`park_ride=yes`); leisure and tourism POIs; local roads (secondary, tertiary, residential); fuel stations, fast food and restaurants along roads (DC context; not in the v1 feature list yet). Confirm discounters are tagged `shop=supermarket` with a brand.
+- [x] Download the Zensus 2022 grids (21 Dec 2026, `save_census_grid()`; value check: `docs/results/new_features_check.md`): average age, household size, share 65+ and under 18, living space per person (optional: net rent). Check the resolution per file.
+- [x] OSM re-extracts from the local PBF (21 Dec 2026; discounter brand check not done): rail stations and P+R (`park_ride=yes`); leisure and tourism POIs; local roads (tested, no gain, dropped); fuel stations, fast food and restaurants along roads (DC context; not in the v1 feature list yet). Confirm discounters are tagged `shop=supermarket` with a brand.
 - [x] Cost list with sources → v2 §9 cost table, `src/params.py`. (the budgets depend on it): hardware and installation per AC point (11 / 22 kW) and DC point (50 / 150 kW / HPC), grid connection, civil works, annual O&M, subsidies. One parameter file, each value marked sourced or assumed. (opt. §5 holds the older 8 Dec table; the code uses the 9 Dec v2 §9 values. Still weak: CPO roaming fees.)
 - [x] Hourly demand profile per class (AC / DC, weekday / weekend) from the weekly parquet files; same pass: virtual k-point curves at large sites for the Erlang calibration (opt. §4). → `src/extract_profile.py` (10 Dec 2026).
 

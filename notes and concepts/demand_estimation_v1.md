@@ -120,12 +120,12 @@ Each decision has a short *why* and, where relevant, *limits*.
 
 | Group | Content | Buffer / form | Buffer reasoning | Source | Status of data |
 |---|---|---|---|---|---|
-| Residents and demographics | population, average age, ownership rate, household size, share 65+ / under 18, living space per person, apartment share (home-charging gap) | 1 km | Walk home after overnight charging; 1–1.5 km fitted best | Zensus 2022 | population and building type have; rest **to download** |
+| Residents and demographics | population, average age, ownership rate, household size, share 65+ / under 18, living space per person, apartment share (home-charging gap) | 1 km | Walk home after overnight charging; 1–1.5 km fitted best | Zensus 2022 | have; census attributes added 21 Dec 2026 without ownership rate (redundant with the home-charging share) |
 | Income | median wage at residence | 1 km | Same catchment as residents | BA | have |
 | EV share | share of cars with electric drive | 5 km | Source resolution; smaller adds nothing | KBA | have |
-| Destinations (POIs) | supermarket, retail, office, industrial, hospital, university, leisure, tourism, rail station, P+R | 500 m | Walking distance charger → destination | OSM | partly have; **re-extract** leisure, rail, P+R |
+| Destinations (POIs) | supermarket, retail, office, industrial, hospital, university, leisure, tourism, rail station, P+R | 500 m | Walking distance charger → destination | OSM | have; leisure, tourism, rail, P+R, fuel, food added 21 Dec 2026 (deduplicated) |
 | Site type | parking type, fee, access, P+R | at the site | Property of the site itself | OSM / MobiData parking layer (same for sites and candidates) | partly have |
-| Roads | distance to motorway junction / services; distance to nearest major road; major-road length within 1 km | distances, 1 km | Traffic is a line; short detour from the road | OSM | have major roads; **re-extract** local roads |
+| Roads | distance to motorway junction / services; distance to nearest major road; major-road length within 1 km | distances, 1 km | Traffic is a line; short detour from the road | OSM | have major roads; local roads tested 21 Dec 2026 and dropped (no gain) |
 | Competition | charge points and kW (site's own points excluded), nearest station and nearest DC | 0.5 / 1 / 5 km | Next door / local / wider market | register | have |
 | Operator | 6 groups (see below) | categorical | Not spatial | register / feed | have |
 | Station age | days since opening at the middle of the observation window | numeric | Not spatial | register | have |

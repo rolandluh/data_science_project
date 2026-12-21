@@ -29,6 +29,7 @@ Derived features: distance to the nearest charger and kW per area. `Inbetriebnah
 | `bevoelkerung_500m.json` (49,074 cells) | Population per 500 m cell (Zensus 100 m cells summed) |
 | `ev_anteil_5km_bw.geojson` (1,563 cells) | Share of cars with electric drive per 5 km cell (%) |
 | `ev_bevoelkerung_500m_bw.json` (49,074 cells) | Parent 5 km EV share per populated 500 m cell; `ev_index` = residents × share / 100. Each 500 m cell lies fully inside one 5 km cell, so no area split is needed |
+| `zensus_merkmale_500m_bw.json` (49,074 cells) | Average age, share 65+ / under 18, household size, living space per person, net rent per m² (resident-weighted from 100 m cells, else the 1 km value; see `data_zensus_attributes.md`). Model: `census` feature group |
 | `einkommen_500m_bw.json` (49,074 cells) | Median monthly gross wage at residence (`median_income`, from the 1 km parent, else the 5 km parent, else the district, see `income_source`), resident employees split by population (`employees`), `wage_sum` = employees × median |
 
 The BA publishes a median only for cells with at least 500 employees; 0 in the raw file means "not published". 8,800 cells (406k residents) have neither a 1 km nor a 5 km median and take their district median (BA table by place of residence, sheet 9.1 of `entgelt_kreise_wohnort_202512.xlsx`). The district table also confirms the grid covers full-time employees of the core group only: both add up to 21.45 M for Germany.
@@ -41,9 +42,11 @@ Places where cars park for a while.
 
 | Data | Usable features |
 |---|---|
-| `poi_osm_bw.geojson` (40,747 POIs) | POI count or distance per cell, by category: supermarket, retail, office, industrial, hospital, university |
+| `poi_osm_bw.geojson` (82,666 POIs) | POI count or distance per cell, by category: supermarket, retail, office, industrial, hospital, university; since 21 Dec 2026 also rail_station, park_ride, leisure, tourism, fuel, food (model: `destinations_extra` feature group) |
 
-Offices are half of all POIs, so weight the categories instead of using a plain count.
+Offices and food places are half of all POIs, so weight the categories instead of using a plain count.
+
+Duplicates are removed at extraction (`_dedupe_pois()`): a point inside an area of the same category is the same place, and the pieces of single-site facilities (fuel 50 m, P+R and rail stations 100 m, hospitals and universities 150 m) are merged into one. Removed: P+R 40 %, universities 22 %, hospitals 18 %, tourism 5 %, fuel and rail 4 %, all others ≤ 3.5 %.
 
 ## Through traffic
 

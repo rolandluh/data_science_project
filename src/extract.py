@@ -12,6 +12,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 from shapely.geometry import box
+from sklearn.cluster import DBSCAN
 from sklearn.neighbors import KDTree
 
 from extract_occupancy import save_daily_occupancy, save_occupancy_workbook
@@ -390,6 +391,70 @@ def save_income_population_grid():
           f"saved to {INCOME_POP_OUT}")
 
 
+CENSUS_URL = "https://www.destatis.de/static/DE/zensus/gitterdaten/{}.zip"
+CENSUS_OUT = Path("data/processed/zensus_merkmale_500m_bw.json")
+# Zensus 2022 grid attributes (v1 §4): output column -> (download name, CSV prefix, value column).
+# Each zip holds the attribute at 100 m, 1 km and 10 km; values are means or shares per cell, so they are averaged.
+CENSUS_ATTRIBUTES = {
+    "age_mean": ("Durchschnittsalter_in_Gitterzellen", "Zensus2022_Durchschnittsalter", "Durchschnittsalter"),
+    "share_65plus": ("Anteil_ab_65-jaehrige_in_Gitterzellen", "Zensus2022_Anteil_ueber_65", "AnteilUeber65"),
+    "share_under18": ("Anteil_unter_18-jaehrige_in_Gitterzellen", "Zensus2022_Anteil_unter_18", "AnteilUnter18"),
+    "household_size": ("Durchschnittliche_Haushaltsgroesse_in_Gitterzellen", "Zensus2022_Durchschn_Haushaltsgroesse", "DurchschnHHGroesse"),
+    "living_space_pp": ("Durchschnittliche_Wohnflaeche_je_Bewohner_in_Gitterzellen", "Zensus2022_Durchschn_Flaeche_je_Bewohner", "durchschnFlaechejeBew"),
+    "rent_sqm": ("Zensus2022_Durchschn_Nettokaltmiete", "Zensus2022_Durchschn_Nettokaltmiete", "durchschnMieteQM"),
+}
+
+
+def _read_census_csv(archive, name, value, cell):
+    """One Zensus grid CSV as (x_mp, y_mp, value); "–" (withheld or empty) and other non-numbers become NaN."""
+    with archive.open(name) as file:
+        cells = pd.read_csv(file, sep=";", encoding="cp1252", dtype=str, usecols=[f"x_mp_{cell}", f"y_mp_{cell}", value])
+    cells.columns = ["x_mp", "y_mp", "value"]
+    cells["value"] = pd.to_numeric(cells["value"].str.replace(",", ".", regex=False), errors="coerce")
+    return cells.dropna().astype({"x_mp": int, "y_mp": int})
+
+
+def save_census_grid():
+    # Each 500 m cell takes the resident-weighted mean of its 100 m children with a published value; where none is
+    # published (privacy rules withhold small cells), it takes the value of its 1 km parent. Residents weight the
+    # rent too, as a stand-in for dwellings (assumed).
+    if CENSUS_OUT.exists():
+        print(f"{CENSUS_OUT} already exists, skipping")
+        return
+    cells = read_bw_population_cells()  # downloads the population grid if missing
+    with zipfile.ZipFile(POP_ZIP_PATH) as archive:
+        with archive.open(POP_CSV) as file:
+            weights = pd.read_csv(file, sep=";", usecols=["x_mp_100m", "y_mp_100m", "Einwohner"])
+    weights.columns = ["x_mp", "y_mp", "w"]
+    weights["w"] = pd.to_numeric(weights["w"], errors="coerce").clip(lower=0).fillna(0)
+    cell_500m = pd.MultiIndex.from_arrays([cells["x_mp"] // POP_CELL * POP_CELL, cells["y_mp"] // POP_CELL * POP_CELL])
+    cells["cell_1km"] = list(zip(cells["x_mp"] // 1000, cells["y_mp"] // 1000))
+    for column, (download, prefix, value) in CENSUS_ATTRIBUTES.items():
+        path = Path("data/raw") / f"zensus2022_{download}.zip"
+        if not path.exists():
+            urllib.request.urlretrieve(CENSUS_URL.format(download), path)
+        with zipfile.ZipFile(path) as archive:
+            fine = _read_census_csv(archive, f"{prefix}_100m-Gitter.csv", value, "100m")
+            coarse = _read_census_csv(archive, f"{prefix}_1km-Gitter.csv", value, "1km")
+        fine = fine.merge(weights, on=["x_mp", "y_mp"], how="left")
+        fine = fine[fine["w"] > 0]
+        fine["x_ll"], fine["y_ll"] = fine["x_mp"] // POP_CELL * POP_CELL, fine["y_mp"] // POP_CELL * POP_CELL
+        fine["vw"] = fine["value"] * fine["w"]
+        sums = fine.groupby(["x_ll", "y_ll"])[["vw", "w"]].sum()
+        mean_100m = pd.Series((sums["vw"] / sums["w"]).reindex(cell_500m).to_numpy(), index=cells.index)
+        parent = dict(zip(zip(coarse["x_mp"] // 1000, coarse["y_mp"] // 1000), coarse["value"]))
+        cells[column] = mean_100m.fillna(cells["cell_1km"].map(parent)).round(3)
+        print(f"  {column}: from 100 m {mean_100m.notna().mean():.0%}, from 1 km {cells[column].notna().mean() - mean_100m.notna().mean():.0%}, "
+              f"missing {cells[column].isna().mean():.1%}")
+
+    columns = ["lat", "lon", "Einwohner", *CENSUS_ATTRIBUTES]
+    cells["lat"], cells["lon"] = cells.geometry.y.round(5), cells.geometry.x.round(5)
+    rows = cells[columns].astype(object).where(cells[columns].notna(), None).to_dict("split")["data"]
+    with open(CENSUS_OUT, "w", encoding="utf-8") as file:
+        json.dump({"columns": columns, "rows": rows}, file)
+    print(f"{len(rows)} {POP_CELL} m cells with {len(CENSUS_ATTRIBUTES)} Zensus attributes saved to {CENSUS_OUT}")
+
+
 def _load_parking_csv(path, columns):
     """Read a parking CSV and return a GeoDataFrame with the given columns."""
     df = pd.read_csv(path, low_memory=False)
@@ -550,13 +615,26 @@ OSM_ROAD_POINTS_OUT = Path("data/processed/strassenpunkte_osm_bw.geojson")
 OSM_POIS_OUT = Path("data/processed/poi_osm_bw.geojson")
 OSM_SUBSTATIONS_OUT = Path("data/processed/umspannwerke_osm_bw.geojson")
 OSM_POWER_LINES_OUT = Path("data/processed/stromleitungen_osm_bw.geojson")
-OSM_KEYS = ("highway", "power", "shop", "office", "amenity", "landuse")
+OSM_KEYS = ("highway", "power", "shop", "office", "amenity", "landuse", "railway", "leisure", "tourism", "park_ride")
 OSM_ROAD_TYPES = {"motorway", "trunk", "primary"}
 OSM_RETAIL_SHOPS = {"mall", "department_store", "doityourself", "furniture", "electronics", "garden_centre"}
+# Destinations added 21 Dec 2026 (v1 §4: leisure, tourism, rail station, P+R; DC context: fuel and food along roads).
+# Private pools, parks and pitches are left out: they are numerous and rarely a reason to drive and park.
+OSM_LEISURE = {"sports_centre", "stadium", "fitness_centre", "water_park", "ice_rink", "bowling_alley", "golf_course"}
+OSM_LEISURE_AMENITIES = {"cinema", "theatre", "arts_centre"}
+OSM_TOURISM = {"hotel", "motel", "hostel", "attraction", "museum", "theme_park", "zoo", "camp_site"}
+# Duplicates: the same place is often mapped twice, as a point and as an area (e.g. a fuel-station point on its
+# forecourt polygon), and single-site facilities as several pieces (P+R lots, station nodes, hospital buildings).
+OSM_AREA_TOLERANCE_M = 10  # a point inside an area of the same category (or this close to it) is the same place
+OSM_MERGE_M = {"fuel": 50, "park_ride": 100, "rail_station": 100, "hospital": 150, "university": 150}  # one site per cluster
 
 
 def _osm_poi_category(tags):
     """Return the POI category of an OSM object, or None if it is not a POI we use."""
+    if tags.get("park_ride") not in (None, "no"):
+        return "park_ride"
+    if tags.get("railway") in ("station", "halt"):
+        return "rail_station"
     shop = tags.get("shop")
     if shop == "supermarket":
         return "supermarket"
@@ -571,6 +649,14 @@ def _osm_poi_category(tags):
         return "hospital"
     if amenity in ("university", "college"):
         return "university"
+    if amenity == "fuel":
+        return "fuel"
+    if amenity in ("fast_food", "restaurant"):
+        return "food"
+    if tags.get("leisure") in OSM_LEISURE or amenity in OSM_LEISURE_AMENITIES:
+        return "leisure"
+    if tags.get("tourism") in OSM_TOURISM:
+        return "tourism"
     return None
 
 
@@ -660,12 +746,38 @@ def _read_osm():
                     broken_areas += 1
                     continue
                 layer, properties = match
-                # Areas become their centre point, so nodes and areas share one geometry type
+                # Areas become their centre point, so nodes and areas share one geometry type; POI areas keep their
+                # outline until _dedupe_pois() has used it
                 osm_type = "way" if obj.from_way() else "relation"
-                layers[layer].append((shape.centroid, {"osm_id": obj.orig_id(), "osm_type": osm_type, **properties}))
+                geometry = shape if layer == "pois" else shape.centroid
+                layers[layer].append((geometry, {"osm_id": obj.orig_id(), "osm_type": osm_type, **properties}))
     if broken_areas:
         print(f"  {broken_areas} OSM areas skipped: invalid geometry")
     return layers
+
+
+def _dedupe_pois(pois):
+    """One point per destination: drop points inside an area of the same category, merge the pieces of single-site
+    facilities (OSM_MERGE_M, single linkage) into one, keeping a named piece; areas become their centre point."""
+    pois = pois.to_crs("EPSG:25832")
+    is_area = pois.geom_type.isin(["Polygon", "MultiPolygon"]).to_numpy()
+    areas = gpd.GeoDataFrame({"category": pois.loc[is_area, "category"]},
+                             geometry=pois[is_area].buffer(OSM_AREA_TOLERANCE_M), crs=pois.crs)
+    hits = gpd.sjoin(pois[~is_area][["category", "geometry"]], areas, predicate="within")
+    inside = hits.index[hits["category_left"] == hits["category_right"]].unique()
+    pois = pois.drop(inside)
+    pois["geometry"] = pois.geometry.centroid
+    merged = []
+    for category, group in pois.groupby("category"):
+        if category in OSM_MERGE_M:
+            labels = DBSCAN(eps=OSM_MERGE_M[category], min_samples=1).fit_predict(
+                np.column_stack([group.geometry.x, group.geometry.y]))
+            group = group.assign(site=labels).sort_values("name", na_position="last").drop_duplicates("site").drop(columns="site")
+        merged.append(group)
+    out = pd.concat(merged).sort_index().to_crs("EPSG:4326")
+    print(f"  duplicates removed: {len(inside)} points inside a same-category area, "
+          f"{len(pois) - len(out)} pieces of single-site facilities merged")
+    return out
 
 
 def _save_osm_layer(layer, out_path, predicate="within"):
@@ -674,6 +786,8 @@ def _save_osm_layer(layer, out_path, predicate="within"):
         return
     rows = _read_osm()[layer]
     features = gpd.GeoDataFrame([row[1] for row in rows], geometry=[row[0] for row in rows], crs="EPSG:4326")
+    if layer == "pois":
+        features = _dedupe_pois(features)
     # The Geofabrik extract reaches slightly beyond the state border
     states = gpd.read_file(STATES_OUT)
     features = gpd.sjoin(features, states[states["AGS"] == "08"][["geometry"]], predicate=predicate)
@@ -737,6 +851,7 @@ def main():
     save_ev_population_grid()
     save_demand_gap_grid()
     save_income_population_grid()
+    save_census_grid()
     save_parking()
     save_historic_stations()
     save_osm_parking()

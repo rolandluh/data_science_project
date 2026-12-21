@@ -47,7 +47,8 @@ PD_GRID_Q = (0.05, 0.95)
 SMD_FLAG = 0.2  # |standardized mean difference| above this is flagged
 N_SHUFFLES = 5  # permutations per group
 IMPORTANCE_GROUPS = {  # group name -> column names or prefixes ending in "*"
-    "residents and demographics": ["residents_1km", "evs_1km", "house_share_1km", "income_1km", "ev_share_5km"],
+    "residents and demographics": ["residents_1km", "evs_1km", "house_share_1km", "income_1km", "ev_share_5km",
+                                   *[f"{c}_1km" for c in P.CENSUS_COLUMNS]],
     "destinations": ["poi_*"],
     "roads": ["dist_motorway_point_m", "dist_motorway_m", "dist_major_road_m", "major_road_len_1km_m"],
     "competition": ["points_*", "kw_1km", "dist_station_m", "dist_dc_station_m"],

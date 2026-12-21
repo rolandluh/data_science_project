@@ -60,13 +60,20 @@ OWN_SITE_M = 50  # register points within 50 m count as the site's own points an
 # RERUN: python src/run_pipeline.py --rebuild --from prepare     (~17 min, retrains the model)
 RESIDENTS_M = 1000  # residents, income, home-charging share: 1 km disc (decided)
 DESTINATIONS_M = 500  # OSM destinations: 500 m disc (decided)
-POI_CATEGORIES = ["supermarket", "retail", "office", "industrial", "hospital", "university"]  # all categories in poi_osm_bw
+POI_CATEGORIES = ["supermarket", "retail", "office", "industrial", "hospital", "university"]  # base destination features
 ROAD_LENGTH_M = 1000  # major-road length within 1 km (decided)
 MAX_DISTANCE_M = 20_000  # distances are capped here (beyond it "far" carries no more information; assumed)
 LINE_SAMPLE_M = 25  # lines are sampled every 25 m for distances and lengths (error at most ~12 m; assumed)
 COMPETITION_RADII_M = [500, 1000, 5000]  # next door / local / wider market (decided)
 SUBSTATION_COUNT_M = 5000  # substations counted within 5 km (grid feature, requested 9 Dec 2026)
 HV_LINE_MIN_KV = 110  # "high-voltage line" = power line with max voltage >= 110 kV
+# Optional feature groups (added 21 Dec 2026, v1 §4 "to download / re-extract"). Each is used by the model only when
+# listed in EXTRA_FEATURE_GROUPS; src/check_new_features.py compares the model with and without each group
+# (docs/results/new_features_check.md). Local roads were tested and dropped (no gain, redundant with residents).
+# Census: ownership rate left out (rank correlation 0.91 with house_share_1km, decided 21 Dec 2026)
+CENSUS_COLUMNS = ["age_mean", "share_65plus", "share_under18", "household_size", "living_space_pp", "rent_sqm"]
+EXTRA_POI_CATEGORIES = ["rail_station", "park_ride", "leisure", "tourism", "fuel", "food"]  # in poi_osm_bw, 500 m counts
+EXTRA_FEATURE_GROUPS = ["census", "destinations_extra"]  # switched on 21 Dec 2026 (new_features_check.md)
 CANDIDATE_AGE_DAYS = 365  # candidates are scored at a fixed mature age of 1 year (v1 §4, decided)
 CELL_PARKING_DEFAULT = "surface"  # site attributes for 500 m cells (explicit defaults, v1 §9)
 CELL_FEE_DEFAULT = "no"

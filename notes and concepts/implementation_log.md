@@ -237,6 +237,28 @@ sizing, lifetime profit and ranking; each Kreis's own supply trend; lifetime 10 
 - Tests: Kreis factors from a test workbook (state row, supply variants, missing Kreis, non-positive factors, missing
   file), the real workbook covers all 44 Kreise, break-even uses the median Kreis. 68 pass, 9 skipped.
 
+## New data sources: census and extra destinations (21 Dec 2026)
+
+Brings in the v1 §4 sources marked "to download / re-extract". Switched on 21 Dec 2026:
+`params.EXTRA_FEATURE_GROUPS = ["census", "destinations_extra"]` (the model must be retrained: `--rebuild --from prepare`).
+
+- `save_census_grid()` → `zensus_merkmale_500m_bw.json`: 6 Zensus 2022 100 m grids (direct Destatis zip URLs, 107 MB):
+  average age, share 65+ / under 18, household size, living space per person, net rent per m²; resident-weighted to
+  500 m, 1 km value where the 100 m value is withheld. Missing cells hold ≤ 1 % of residents. Ownership rate tested and
+  dropped (rank correlation 0.91 with the home-charging share).
+- `poi_osm_bw.geojson` gains rail_station, park_ride, leisure, tourism, fuel, food. Duplicates removed in
+  `_dedupe_pois()` (all categories, so the base features change slightly): points inside a same-category area
+  (1,354) and extra pieces of single-site facilities, merged within `OSM_MERGE_M` (1,126). 82,666 POIs; removed share
+  park_ride 40 %, university 22 %, hospital 18 %, tourism 5 %, fuel 4 %, rail 4 %, all others ≤ 3.5 %.
+- Groups in `features.EXTRA_GROUP_COLUMNS`: `census` (6 features, 1 km resident-weighted), `destinations_extra`
+  (6 counts within 500 m). Local roads (secondary, tertiary, residential lengths within 1 km) tested and dropped:
+  no gain, rank correlation 0.86 with residents.
+- `src/check_new_features.py` → `docs/results/new_features_check.md` (2–4 min; not the full pipeline: site table,
+  features, block cross-validation and new-site test of the main variant, hyperparameters tuned once and reused).
+  Spearman change versus the previous features, cross-validation / new-site test, both groups together:
+  AC +0.015 / +0.019, DC +0.007 / +0.027 (cross-validation better in 5 of 5 repeats for both classes). Alone: census
+  AC +0.010 / +0.019, DC −0.008 / +0.012; destinations AC +0.008 / +0.006, DC +0.012 / −0.002.
+
 ## Open points for the team
 
 1. Sizes stay at 2 almost everywhere with the current costs and predictions (see above). Expected given the costs,
