@@ -108,6 +108,10 @@ def database(tmp_path, monkeypatch, client):
         yield connection
 
 
+def staging_exists(connection) -> bool:
+    return connection.execute("SELECT count(*) FROM pg_namespace WHERE nspname = %s", (LD.STAGING,)).fetchone()[0] > 0
+
+
 @needs_database
 def test_candidates_are_filtered_and_sorted(client, database):
     everything = client.get("/api/candidates").json
@@ -167,6 +171,32 @@ def test_failed_update_leaves_the_old_data(client, database, tmp_path, monkeypat
         LD.main(["--processed", str(tmp_path), "--website", "--release", "broken"])
     assert client.get("/api/candidates").json["total"] == 3
     assert client.get("/api/release").json["release"] == "first"
+    assert not staging_exists(database)
+
+
+@needs_database
+def test_update_stops_before_the_database_is_full(client, database, tmp_path, monkeypatch):
+    write_page_files(tmp_path, [0.9])
+    monkeypatch.setenv(LD.SIZE_LIMIT_VARIABLE, "1")  # an empty Postgres database is already larger
+    with pytest.raises(SystemExit, match="Stopped: the database has"):
+        LD.main(["--processed", str(tmp_path), "--website", "--release", "too-large"])
+    assert client.get("/api/candidates").json["total"] == 3
+    assert client.get("/api/release").json["release"] == "first"
+    assert not staging_exists(database)
+    monkeypatch.setenv(LD.SIZE_LIMIT_VARIABLE, "0")  # no limit
+    assert LD.main(["--processed", str(tmp_path), "--website", "--release", "second"]) == 0
+
+
+@needs_database
+def test_repeated_updates_do_not_pile_up(client, database, tmp_path):
+    def tables():
+        return database.execute("SELECT schemaname, tablename FROM pg_tables WHERE schemaname NOT IN "
+                                "('pg_catalog', 'information_schema') ORDER BY 1, 2").fetchall()
+
+    before = tables()
+    for release in ("second", "third"):
+        LD.main(["--processed", str(tmp_path), "--website", "--release", release])
+    assert tables() == before
 
 
 @needs_database

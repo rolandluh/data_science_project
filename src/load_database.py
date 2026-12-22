@@ -48,6 +48,7 @@ environment or from .env.local, the file `vercel env pull` writes.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import json
 import math
@@ -704,6 +705,8 @@ WEBSITE_TABLES = ("ladesaeulen", "nachfrage_luecke_500m_bw", "parkplaetze_bw", "
                   "umspannwerke_osm_bw", "stromleitungen_osm_bw")
 STAGING = "ev_staging"  # schema the new data is loaded into before it replaces the old (--replace-all)
 RELEASE_TABLE = "_release"  # one row: which data release the database holds (--replace-all)
+SIZE_LIMIT_VARIABLE = "MAX_DATABASE_MB"  # 0 = no limit
+DEFAULT_SIZE_LIMIT_MB = 900  # the free Neon plan refuses to write above 1 GB
 
 
 def start_staging(connection) -> None:
@@ -714,6 +717,30 @@ def start_staging(connection) -> None:
     connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(STAGING)))
     connection.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(STAGING)))
     connection.execute(INFO_DDL)
+
+
+@contextlib.contextmanager
+def staging_removed_on_failure(connection):
+    """A load that stops halfway must not leave its copy behind: it would use up space until the next load."""
+    try:
+        yield
+    except BaseException:
+        if connection is not None:
+            try:
+                connection.execute(f"DROP SCHEMA IF EXISTS {STAGING} CASCADE")
+            except Exception as error:  # e.g. connection lost; the next load removes it (start_staging)
+                print(f"Could not remove the unfinished copy {STAGING}: {error.__class__.__name__}")
+        raise
+
+
+def check_size(connection) -> None:
+    """Stop before the database is full. While a staged load runs, the old and the new tables both count."""
+    limit = float(os.environ.get(SIZE_LIMIT_VARIABLE) or DEFAULT_SIZE_LIMIT_MB)
+    size = connection.execute("SELECT pg_database_size(current_database())").fetchone()[0]
+    if limit and size > limit * 1024 * 1024:
+        raise SystemExit(f"Stopped: the database has {megabytes(size)}, more than the {limit:g} MB allowed by "
+                         f"{SIZE_LIMIT_VARIABLE}. Tables that were not replaced yet are unchanged. Delete tables that "
+                         f"are no longer needed, or raise the limit if the database plan allows more.")
 
 
 def write_release(connection, release: str, processed: Path) -> None:
@@ -910,51 +937,55 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"{f' (loading into schema {STAGING} first)' if staged_load else ''}\n")
 
     started_all, tables_done, rows_done = time.perf_counter(), 0, 0
-    for source in found:
-        if not wanted & set(source.tables):
-            continue
-        built = source.build()
-        if [table.name for table in built] != source.tables:
-            raise RuntimeError(f"Table list mismatch: {[t.name for t in built]} != {source.tables}")
-        for table in built:
-            if table.name not in wanted:
+    with staging_removed_on_failure(connection if staged_load else None):
+        for source in found:
+            if not wanted & set(source.tables):
                 continue
-            started = time.perf_counter()
-            try:
-                if connection is None:
-                    check(table)
-                else:
-                    load(connection, table)
-            except Exception:
-                print(f"\nFailed on table {table.name} ({table.source}). Nothing of this table was saved.")
-                raise
-            tables_done, rows_done = tables_done + 1, rows_done + table.row_count
-            print(f"{table.name:<36} {table.row_count:>9,} rows {len(table.columns):>4} columns "
-                  f"{time.perf_counter() - started:7.1f} s")
-            if args.show_columns:
-                for db_column, original, pg_type in zip(table.db_columns, table.columns, table.types):
-                    renamed = f"   (source: {original})" if db_column != original else ""
-                    print(f"      {db_column:<40} {pg_type:<17}{renamed}")
-        del built
+            built = source.build()
+            if [table.name for table in built] != source.tables:
+                raise RuntimeError(f"Table list mismatch: {[t.name for t in built]} != {source.tables}")
+            for table in built:
+                if table.name not in wanted:
+                    continue
+                started = time.perf_counter()
+                try:
+                    if connection is None:
+                        check(table)
+                    else:
+                        load(connection, table)
+                        check_size(connection)
+                except Exception:
+                    print(f"\nFailed on table {table.name} ({table.source}). Nothing of this table was saved.")
+                    raise
+                tables_done, rows_done = tables_done + 1, rows_done + table.row_count
+                print(f"{table.name:<36} {table.row_count:>9,} rows {len(table.columns):>4} columns "
+                      f"{time.perf_counter() - started:7.1f} s")
+                if args.show_columns:
+                    for db_column, original, pg_type in zip(table.db_columns, table.columns, table.types):
+                        renamed = f"   (source: {original})" if db_column != original else ""
+                        print(f"      {db_column:<40} {pg_type:<17}{renamed}")
+            del built
 
-    elapsed = time.perf_counter() - started_all
-    print(f"\n{'Checked' if connection is None else 'Loaded'} {tables_done} tables, {rows_done:,} rows "
-          f"in {elapsed:.0f} s.")
-    if unlisted := sorted(set(names) - set(USED_BY)):
-        print(f"Note: no used_by entry for {', '.join(unlisted)}")
+        elapsed = time.perf_counter() - started_all
+        print(f"\n{'Checked' if connection is None else 'Loaded'} {tables_done} tables, {rows_done:,} rows "
+              f"in {elapsed:.0f} s.")
+        if unlisted := sorted(set(names) - set(USED_BY)):
+            print(f"Note: no used_by entry for {', '.join(unlisted)}")
+        if connection is not None:
+            with connection.cursor() as cursor:
+                cursor.executemany(USED_BY_UPDATE, [(used, name) for name, used in USED_BY.items()])
+            if staged_load:
+                write_release(connection, args.release, args.processed)
+                dropped, moved = swap_in_staging(connection, keep_others=args.website)
+                print(f"Replaced {dropped} old tables with {moved} new ones in one transaction (release {args.release}).")
     if connection is not None:
-        with connection.cursor() as cursor:
-            cursor.executemany(USED_BY_UPDATE, [(used, name) for name, used in USED_BY.items()])
-        if staged_load:
-            write_release(connection, args.release, args.processed)
-            dropped, moved = swap_in_staging(connection, keep_others=args.website)
-            print(f"Replaced {dropped} old tables with {moved} new ones in one transaction (release {args.release}).")
         sizes = connection.execute(SIZES).fetchall()
         total = connection.execute("SELECT pg_database_size(current_database())").fetchone()[0]
         print("\nLargest tables (with indexes):")
         for relation, size in sizes[:8]:
             print(f"  {relation:<36} {megabytes(size):>10}")
-        print(f"Database size: {megabytes(total)} (Neon free plan: 1 GB per project)")
+        print(f"Database size: {megabytes(total)} (limit {SIZE_LIMIT_VARIABLE}: "
+              f"{os.environ.get(SIZE_LIMIT_VARIABLE) or DEFAULT_SIZE_LIMIT_MB} MB; free Neon plan: 1 GB)")
         connection.close()
     return 0
 

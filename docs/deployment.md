@@ -166,6 +166,9 @@ At most 1,000 rows per answer. Answers are kept in memory for five minutes, beca
 unused and is far away (United States). Run it on a computer with `python src/api.py` (packages:
 `deploy/requirements-server.txt`; the connection string comes from `DATABASE_URL` or `.env.local`).
 
+The database does not grow with every update: the new tables replace the old ones. Only while an update runs do both
+exist. An update that fails or would exceed `MAX_DATABASE_MB` removes its unfinished copy.
+
 Update the database by hand (what the refresh does): `python src/load_database.py --website --release <name>`.
 
 ## Code updates
@@ -184,6 +187,7 @@ Update the database by hand (what the refresh does): `python src/load_database.p
 | `POSTGRES_PASSWORD` | random | Password of the database container |
 | `DATABASE_URL` | the database container | Other Postgres database to load (for example Neon) |
 | `LOAD_DATABASE` | `true` | `false` = no database load |
+| `MAX_DATABASE_MB` | `900` | A database load stops above this size and the old data stays (the free Neon plan ends at 1 GB); `0` = no limit |
 | `REFRESH_INTERVAL_DAYS` | `61` | Age of the release after which it is refreshed |
 | `REFRESH_HOUR` | `3` | Local hour at which a due refresh starts |
 | `KEEP_RELEASES` | `2` | Releases kept on disk |
