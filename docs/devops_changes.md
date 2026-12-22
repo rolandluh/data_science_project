@@ -12,11 +12,42 @@ are now built and tested.
 |---|---|---|
 | 1. Reliable downloads | New data can be fetched without a person | Built, tested, pushed; pull request to be opened |
 | 2. Web interface and database | Results can be queried; safe database update | Built, tested, pushed; pull request to be opened |
-| 3. Monthly update | New data every month without a laptop | Planned |
-| 4. Automatic deployment | A merge into `main` goes online by itself | Test part exists; server part planned |
-| 5. Setup and upload scripts | Server setup and model upload with one command each | Planned |
+| 3. Monthly update | New data every month without a laptop | Exists in the code for every 61 days, runs on the server; 30 days still to be set |
+| 4. Automatic deployment | A merge into `main` goes online by itself | Exists in the code; skips itself until a server is entered |
+| 5. Setup and upload scripts | Server setup and model upload with one command each | Server setup exists; model upload planned |
 
-**Nothing is online yet, and the monthly update does not run yet.** Both need steps 3 to 5 and a server.
+**Nothing is online yet, and the monthly update does not run yet.** The main reason is that there is no server.
+
+## What is still missing
+
+Start here when you continue the work. State: 22 December 2026. Goal: online before 24 December.
+
+| Number | Missing | Who | Done when |
+|---|---|---|---|
+| 1 | Open the pull requests for `feature/reliable-downloads` and `feature/flask-api` | Arun | Both are open and the tests are green |
+| 2 | Approve and merge them | Roland or Marko | Both are in `main` |
+| 3 | Confirm the hosting plan: one server with 8 GB of memory that also runs the monthly update (recommended) | Team | Decision is made |
+| 4 | Rent the server, about 8 to 15 euros a month | Arun | The server can be reached |
+| 5 | Change the update from 61 to 30 days (`REFRESH_INTERVAL_DAYS`) | Code | Default and guide say 30 |
+| 6 | Send a signal to Healthchecks.io after every successful update. This needs a new setting; `NOTIFY_URL` does not fit, because it also reports failures | Code | A test update appears at Healthchecks.io |
+| 7 | Write the monitoring script: age of the data, size of the database, unusual change of the predictions | Code | It warns in a test |
+| 8 | Run `deploy/setup-server.sh` and copy the data folder with the trained model to the server | Arun | The website opens |
+| 9 | Run one complete update on the server. This has never been tested from start to finish | Arun | The status page shows a new release |
+| 10 | Enter the server in the GitHub secrets: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | Roland | A merge into `main` updates the website |
+| 11 | Set up the website check at Better Stack with the address of the website | Arun | A test alert arrives by email |
+| 12 | Set up the update check at Healthchecks.io: period 30 days, grace time 5 days | Arun | The first signal arrives |
+| 13 | Require passing tests before a merge into `main` | Roland | The setting is active |
+| 14 | Automatic return to the previous version after a faulty deployment | Code | A faulty test version is undone |
+
+Already done: the accounts at Healthchecks.io and Better Stack exist, and the team database holds the current data.
+
+Rules for whoever continues:
+
+- Use the two existing branches, no extra ones, and never push to `main`.
+- The repository is public. The signal address from Healthchecks.io, passwords and keys belong only in the settings on
+  the server (`.env`) or in the GitHub secrets.
+- Never use `--replace-all` with the team database. It deletes the operator and mock-up tables; use `--website`.
+- Pull request 37 changes the model inputs. Merge it only together with a newly trained model.
 
 ## What we changed and why
 
@@ -75,14 +106,14 @@ There are two separate automations. One brings new **data**, the other brings ne
 <!-- diagram: monthly -->
 ```mermaid
 flowchart LR
-  A[Start: monthly or by button] --> B[Download new data] --> C[Rebuild and score sites] --> D{All checks passed?}
+  A[Start: monthly or by command] --> B[Download new data] --> C[Rebuild and score sites] --> D{All checks passed?}
   D -- yes --> E[Update database] --> F[Update website] --> G[Report success]
   D -- no --> H[Keep old data online, report failure]
 ```
 
-1. **Start.** GitHub starts the job once a month at night. A button starts it at any other time.
-2. **Fetch the base package.** The job gets the trained model and the data that does not change from private storage.
-   Our repository is public, so this package must not be stored in it.
+1. **Start.** The server starts the update at night when the data is older than 30 days. A command starts it at any other
+   time.
+2. **Copy the current data.** The trained model and the data that does not change are already on the server.
 3. **Download new data.** The charging register, the parking sites and the OpenStreetMap data come directly from their
    sources.
 4. **Rebuild.** Candidate sites and their features are calculated again from the new data.
@@ -94,12 +125,9 @@ flowchart LR
 
 If any step fails, visitors keep seeing the old data. Nothing is half updated.
 
-**Why on GitHub and not on our server?** Preparing the OpenStreetMap data needs several gigabytes of memory. GitHub lends
-a computer with enough memory for free to public repositories. Our server then only has to show the website and can be
-small and cheap.
-
-**What changes compared with today's code?** The code on `main` lets the server do this work itself every 61 days. When
-step 3 is ready, that must be switched off, so that two updates never run at the same time.
+**Why on the server and not on GitHub?** The code for it already exists. Preparing the OpenStreetMap data needs several
+gigabytes of memory, so the server needs 8 GB. A smaller server would only be possible if we moved the update to GitHub,
+which means more work.
 
 **What stays manual?** Training with new occupancy history. It needs about 44 GB of history, which stays on a team
 computer. About once a month, one person trains there and uploads only the finished model.
@@ -109,7 +137,7 @@ computer. About once a month, one person trains there and uploads only the finis
 <!-- diagram: code -->
 ```mermaid
 flowchart LR
-  A[Branch and pull request] --> B[Automatic tests] --> C[Approval and merge] --> D[Build image] --> E[Server starts new version] --> F{Healthy?}
+  A[Branch and pull request] --> B[Automatic tests] --> C[Approval and merge] --> D[Server builds image] --> E[Server starts new version] --> F{Healthy?}
   F -- yes --> G[Online]
   F -- no --> H[Return to previous version]
 ```
@@ -117,9 +145,8 @@ flowchart LR
 1. **Pull request.** Someone pushes a branch and opens a pull request.
 2. **Test.** GitHub builds the program and runs all tests. This part works today.
 3. **Merge.** A teammate approves, and the change goes into `main`.
-4. **Build.** GitHub builds a finished image: the program with everything it needs, in one package.
-5. **Start.** The server downloads the image and starts it. It does not have to build anything itself.
-6. **Verify.** If the new version does not answer, the server returns to the previous one.
+4. **Build and start.** The server gets the new code, builds the image and starts it.
+5. **Verify.** If the new version does not answer, the server returns to the previous one. This part is still missing.
 
 The data is stored separately from the program. New code never deletes data.
 
@@ -130,13 +157,12 @@ two automations. Three questions matter to us, and free tools answer them:
 
 | Question | Tool | Cost | State |
 |---|---|---|---|
-| Is the website reachable? | UptimeRobot opens the page every 5 minutes and sends an email when it fails | Free: 50 pages | To add when the site is online |
-| Did the monthly update run? | Healthchecks.io expects a signal from every update and sends an email when it is missing; it allows up to 365 days between two signals | Free: 20 jobs | To add with step 3 |
+| Is the website reachable? | Better Stack opens the page regularly and sends an email when it fails | Free: 10 checks | Account exists; set up when the site is online |
+| Did the monthly update run? | Healthchecks.io expects a signal from every update and sends an email when it is missing; it allows up to 365 days between two signals | Free: 20 jobs | Account exists; the code must still send the signal |
 | Why did something fail? | Log of the job on GitHub; `logs/error.log` on the server | Free | Exists in the code |
 
 The second question is the easiest to forget. An update that **fails** sends a message, but an update that **never
-starts** is silent. This can really happen: GitHub switches off scheduled jobs in public repositories after 60 days
-without activity, for example after the end of the semester.
+starts** is silent, for example when the server is switched off.
 
 The code already has more monitoring than is visible: health checks for the website, the web interface and the database,
 an automatic restart after a crash, limited log sizes, a public status page (`/status.json`) with the age of the data,
@@ -156,8 +182,8 @@ retraining is needed.
 | Tool | Free plan | Good for us? |
 |---|---|---|
 | Healthchecks.io | 20 jobs | **Yes**, for the monthly update |
-| UptimeRobot | 50 pages, every 5 minutes, 1 status page. No check for missed jobs or for the certificate of the website | **Yes**, for the website |
-| Better Stack | 10 checks for pages and jobs together, 1 status page, for personal use | Good alternative with one account; not confirmed for a monthly job |
+| UptimeRobot | 50 pages, every 5 minutes, 1 status page. No check for missed jobs or for the certificate of the website | Good, but not needed, because we have Better Stack |
+| Better Stack | 10 checks for pages and jobs together, 1 status page, for personal use | **Yes**, for the website; not confirmed for a monthly job |
 | Upptime | Free, runs only with GitHub Actions and opens an issue when the site is down | Alternative without a new account; needs its own repository |
 | Uptime Kuma | Free program for our own server | No: when our server fails, the monitoring fails too |
 | Cronitor | 5 checks | Too small compared with the others |
@@ -173,7 +199,7 @@ retraining is needed.
 | Require passing tests before a merge | Today `main` needs one approval, but a pull request with failing tests can still be merged. Roland can change this in the repository settings | 2 minutes |
 | Automatic return to the previous version | A faulty version must not take the site down over the holidays | Part of step 4 |
 | Passwords and keys only in GitHub secrets and on the server | The repository is public. GitHub can also block a push that contains a key | 5 minutes |
-| A second copy of the base package | The model and the files added by hand cannot be downloaded again | Part of step 5 |
+| A second copy of the model and the files added by hand | They cannot be downloaded again | Part of step 5 |
 | Reachability check and signal from the monthly update | See the monitoring section | 15 minutes |
 
 ### After the site is online
@@ -197,26 +223,10 @@ should agree first.
 | Jenkins | It needs its own server and maintenance. GitHub Actions already runs our tests |
 | A second server for testing | The same containers can be started on any team computer |
 
-## Who has to do what
-
-| Task | Who |
-|---|---|
-| Open the pull requests for steps 1 and 2 | Arun |
-| Approve them | Roland or Marko |
-| Require passing tests for `main` in the repository settings | Roland |
-| Decide when pull request 37 is merged; it changes the model inputs, so the model must be trained again | Team |
-| Decide where the base package is stored (private) | Team |
-| Get the server and add its access data as GitHub secrets | Arun with Roland |
-| Build steps 3 to 5 | Planned next |
-
 ## Sources for the outside facts
 
 Checked on 22 December 2026. Prices and free plans can change.
 
-- GitHub switches off scheduled jobs after 60 days without activity:
-  <https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows>
-- Computers that GitHub lends to public repositories:
-  <https://docs.github.com/en/actions/reference/runners/github-hosted-runners>
 - UptimeRobot: <https://uptimerobot.com/pricing/>
 - Healthchecks.io: <https://healthchecks.io/pricing/> and <https://healthchecks.io/docs/api/> (365 days)
 - Better Stack: <https://betterstack.com/pricing>

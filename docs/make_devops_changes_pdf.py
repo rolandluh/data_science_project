@@ -49,14 +49,14 @@ def flow_with_check(steps, good, bad, check_at):
 
 DIAGRAMS = {
     "monthly": lambda: flow_with_check(
-        [["Start", "every month", "or by button"], ["Download", "register, parking,", "OpenStreetMap"],
+        [["Start", "every month", "or by command"], ["Download", "register, parking,", "OpenStreetMap"],
          ["Rebuild", "and score all", "candidate sites"], ["Check", "all checks", "passed?"],
          ["Update", "database and", "website"], ["Report", "message to", "the team"]],
         "yes", ["Old data stays online", "the team gets a message about the failure"], check_at=3),
     "code": lambda: flow_with_check(
         [["Pull request", "from a branch"], ["Test", "automatic,", "works today"], ["Merge", "after approval"],
-         ["Build", "finished image"], ["Start", "new version", "answers?"], ["Online", "new version"]],
-        "yes", ["Return to the previous version", "visitors keep a working website"], check_at=4),
+         ["Build", "on the server"], ["Start", "new version", "answers?"], ["Online", "new version"]],
+        "yes", ["Return to the previous version", "this part is still missing"], check_at=4),
 }
 
 
