@@ -40,17 +40,21 @@ are now built and tested.
 | It can only read, limits every answer to 1,000 rows and keeps answers for five minutes | Visitors cannot change data, and repeated questions do not reach the database |
 | New option `--website` in `src/load_database.py` replaces only the tables that an update changes | The old option would have deleted the operator and mock-up tables in the team database |
 | All tables are exchanged in one step | Readers see the complete old or the complete new data, never a mixture |
+| A database update stops at 900 MB, and an unfinished copy is removed | The free plan ends at 1 GB. The old data stays when an update is stopped |
 | The regular health check does not ask the database | The free database plan has limited hours per month; it can sleep when nobody uses it |
 | The automatic tests start a temporary database and the web interface | Database mistakes are found before a merge |
 
 The team database was then updated with the current team data: 18 tables with 643,863 rows. All other tables were kept.
-It uses 345 MB of the free 1 GB.
+It uses 345 MB of the free 1 GB. The size does not grow with every update, because new tables replace the old ones. Only
+during an update do both exist for a moment (about 455 MB).
+
+The data itself is not on GitHub, only the program that loads it. Passwords are not on GitHub either.
 
 ### What we checked
 
 | Check | Result |
 |---|---|
-| Automatic tests with both branches combined | 83 passed, 12 skipped (they need files or programs that are missing in the test folder) |
+| Automatic tests with both branches combined | 85 passed, 12 skipped (they need files or programs that are missing in the test folder) |
 | Model features compared with the real data | 8 of 8 tests passed; the trained model fits the code, no retraining needed |
 | Website files rebuilt from the team data | Same figures as the run of 20 December |
 | Website in the browser | Tübingen with a budget of 1,000,000 euros: 6 fast charging sites recommended |
@@ -127,7 +131,7 @@ two automations. Three questions matter to us, and free tools answer them:
 | Question | Tool | Cost | State |
 |---|---|---|---|
 | Is the website reachable? | UptimeRobot opens the page every 5 minutes and sends an email when it fails | Free: 50 pages | To add when the site is online |
-| Did the monthly update run? | Healthchecks.io expects a signal from every update and sends an email when it is missing | Free: 20 jobs | To add with step 3 |
+| Did the monthly update run? | Healthchecks.io expects a signal from every update and sends an email when it is missing; it allows up to 365 days between two signals | Free: 20 jobs | To add with step 3 |
 | Why did something fail? | Log of the job on GitHub; `logs/error.log` on the server | Free | Exists in the code |
 
 The second question is the easiest to forget. An update that **fails** sends a message, but an update that **never
@@ -147,9 +151,18 @@ and a setting (`NOTIFY_URL`) that sends the result of every update to a chat.
 The third one is the most valuable for a data science project. It shows when new data no longer fits the model and
 retraining is needed.
 
-**When would Datadog make sense?** With several servers, or if we want to show it in the presentation. The free plan
-covers 5 servers but keeps measurements for only one day. Students can get more through the GitHub Student Developer
-Pack; the current terms should be checked first. It also needs its own program running on our small server.
+### Free tools we compared
+
+| Tool | Free plan | Good for us? |
+|---|---|---|
+| Healthchecks.io | 20 jobs | **Yes**, for the monthly update |
+| UptimeRobot | 50 pages, every 5 minutes, 1 status page. No check for missed jobs or for the certificate of the website | **Yes**, for the website |
+| Better Stack | 10 checks for pages and jobs together, 1 status page, for personal use | Good alternative with one account; not confirmed for a monthly job |
+| Upptime | Free, runs only with GitHub Actions and opens an issue when the site is down | Alternative without a new account; needs its own repository |
+| Uptime Kuma | Free program for our own server | No: when our server fails, the monitoring fails too |
+| Cronitor | 5 checks | Too small compared with the others |
+| Sentry | Errors in the program, for one user | Later, if `logs/error.log` is not enough |
+| Datadog for students | 10 servers, up to two years, not for commercial projects | Only to show it in the presentation; too much for one small server |
 
 ## Other good practices, in order of value
 
@@ -204,8 +217,12 @@ Checked on 22 December 2026. Prices and free plans can change.
   <https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows>
 - Computers that GitHub lends to public repositories:
   <https://docs.github.com/en/actions/reference/runners/github-hosted-runners>
-- UptimeRobot plans: <https://uptimerobot.com/pricing/>
-- Healthchecks.io plans: <https://healthchecks.io/pricing>
-- Datadog free plan (reported by another company, not by Datadog itself):
-  <https://signoz.io/blog/datadog-pricing/>
-- Datadog for students: <https://www.datadoghq.com/blog/datadog-github-student-developer-pack/>
+- UptimeRobot: <https://uptimerobot.com/pricing/>
+- Healthchecks.io: <https://healthchecks.io/pricing/> and <https://healthchecks.io/docs/api/> (365 days)
+- Better Stack: <https://betterstack.com/pricing>
+- Upptime: <https://github.com/upptime/upptime>
+- Uptime Kuma: <https://github.com/louislam/uptime-kuma>
+- Cronitor: <https://cronitor.io/pricing>
+- Sentry: <https://sentry.io/pricing/>
+- Datadog for students: <https://studentpack.datadoghq.com/>
+- Limits of the free database plan: <https://neon.com/docs/introduction/plans>
