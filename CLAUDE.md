@@ -83,6 +83,7 @@ Every tunable value lives in `src/params.py`; each block there names the rerun c
 - Branch protections (PR required, signed commits)
 - Never push to main, always create a branch first, and then commit thourgh it and create a pull request
 - Commit messages don't include claude participation
+- The repository is public. Once per computer: `python src/check_secrets.py --install`, then every push is checked for passwords, keys and private data files
 
 ## Analysis phase (demand estimation → recommendation → spatial optimization)
 

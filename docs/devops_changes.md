@@ -35,9 +35,11 @@ Start here when you continue the work. State: 22 December 2026. Goal: online bef
 | 9 | Run one complete update on the server. This has never been tested from start to finish | Arun | The status page shows a new release |
 | 10 | Enter the server in the GitHub secrets: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | Roland | A merge into `main` updates the website |
 | 11 | Set up the website check at Better Stack with the address of the website | Arun | A test alert arrives by email |
-| 12 | Connect Healthchecks.io, see "How to connect Healthchecks.io" | Arun | The test signal arrives |
+| 12 | Enter the signal address of Healthchecks.io on the server, see "How to connect Healthchecks.io". The check there is already set up | Arun | The test signal arrives |
 | 13 | Require passing tests before a merge into `main` | Roland | The setting is active |
 | 14 | Automatic return to the previous version after a faulty deployment | Code | A faulty test version is undone |
+| 15 | Install the security check: `python src/check_secrets.py --install`, after the merge | Marko and Roland | The program says "Installed" |
+| 16 | Switch on "Secret scanning" and "Push protection" in the GitHub settings under security | Roland | Both are active |
 
 Already done: the accounts at Healthchecks.io and Better Stack exist, and the team database holds the current data.
 
@@ -80,6 +82,20 @@ It uses 345 MB of the free 1 GB. The size does not grow with every update, becau
 during an update do both exist for a moment (about 455 MB).
 
 The data itself is not on GitHub, only the program that loads it. Passwords are not on GitHub either.
+
+### Security check before every push (branch `feature/reliable-downloads`)
+
+| Change | Why |
+|---|---|
+| New program `src/check_secrets.py` stops a push that contains passwords, keys, signal addresses or private data files | The repository is public. After a push it is too late, even if the file is deleted again |
+| It checks every new commit, not only the newest state | A deleted password is still visible in the history |
+| It also stops a direct push to `main` | Our rule: always a branch and a pull request |
+| GitHub runs the same check on every pull request, and nothing is deployed when it fails | Second safety net for computers without the check |
+
+Everyone installs it once per computer, in the project folder: `python src/check_secrets.py --install`
+
+All 111 commits of the project were checked on 22 December 2026: nothing was found. The check knows common kinds of
+passwords and keys, but it cannot recognise every possible one.
 
 ### What we checked
 
@@ -182,8 +198,8 @@ retraining is needed.
 The update opens a secret address at Healthchecks.io when it is finished. Healthchecks.io sends an email in two cases:
 the update reports a failure, or no signal arrives in time.
 
-1. At Healthchecks.io, add a check with the name "Monthly data update".
-2. Set the period to 30 days and the grace time to 5 days.
+1. Done: the check "Monthly data update" exists at Healthchecks.io.
+2. Done: the period is 30 days and the grace time 5 days. Email alerts are on.
 3. Copy the address of the check. It starts with `https://hc-ping.com/`. Treat it like a password.
 4. On the server, enter it in the file `/opt/ev-charging/.env`: `HEALTHCHECK_URL=` followed by the address.
 5. Restart with `docker compose up -d`.
