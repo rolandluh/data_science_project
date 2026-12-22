@@ -116,7 +116,7 @@ def architecture():
     # Containers
     box(d, 125, 128, 85, 46, ["db", "Postgres 17", "via SSH tunnel"])
     box(d, 222, 128, 100, 46, ["scheduler", "src/refresh.py", "every ~2 months"], fill=GREEN_BG, stroke=GREEN)
-    box(d, 375, 128, 96, 46, ["errorlog", "src/serve.py", "POST /log-error"])
+    box(d, 375, 128, 96, 46, ["api (Flask)", "src/api.py", "/api/, /log-error"])
     # Volumes and folders
     box(d, 125, 18, 85, 54, ["pgdata", "volume:", "database files"], fill=GREY_BG, stroke=GREY, size=7.5)
     box(d, 222, 18, 70, 54, ["./seed", "team data", "folder (first", "import)"], fill=GREY_BG, stroke=GREY, size=7.5)
@@ -125,7 +125,7 @@ def architecture():
     # Arrows
     arrow(d, 297, 296, 297, 257)
     arrow(d, 370, 214, 410, 175)
-    label(d, 396, 200, "/log-error", anchor="start")
+    label(d, 396, 200, "/api/, /log-error", anchor="start")
     arrow(d, 360, 214, 360, 73, color=GREY, dash=[3, 2])
     label(d, 364, 100, "reads 'current'", anchor="start", size=6.5)
     arrow(d, 105, 196, 240, 175, color=amber)
@@ -282,10 +282,10 @@ def build():
     ])
     s += [Spacer(1, 6), p("Main pieces", H2), table([
         ["Piece", "File", "Role"],
-        ["Containers", "docker-compose.yml, Dockerfile", "web (Caddy), scheduler, errorlog, db (Postgres)"],
+        ["Containers", "docker-compose.yml, Dockerfile", "web (Caddy), api (Flask), scheduler, db (Postgres)"],
         ["Refresh and releases", "src/refresh.py", "import, run, schedule, status, rollback, load-db"],
         ["Checks", "src/release_checks.py", "8 checks a release must pass before it goes online"],
-        ["Database load", "src/load_database.py --replace-all", "every data file as a table, swapped in atomically"],
+        ["Database load", "src/load_database.py --website", "refreshed files as tables, swapped in one transaction; other tables kept"],
         ["Web server", "deploy/Caddyfile", "pages, public data files only, status, error reports"],
         ["Server setup / update", "deploy/setup-server.sh, deploy/update.sh", "Docker, firewall, swap, start; pull and restart"],
         ["Automation of code", ".github/workflows/deploy.yml", "tests + build on pull requests, deploy after merge"],
@@ -302,8 +302,9 @@ def build():
                         "Parquet tables and raw data are never public. Gets an HTTPS certificate by itself."],
         ["scheduler", "Imports the team's data folder on the first start, then runs the refresh about every two "
                       "months. All commands: <i>docker compose exec scheduler python src/refresh.py ...</i>"],
-        ["errorlog", "Receives the error reports the pages send and appends them to logs/error.log."],
-        ["db (Postgres 17)", "Every data file as a table; table _release says which release it holds. Port only on "
+        ["api (Flask)", "Results from the database as JSON under /api/ (read-only). Also receives the error reports the pages "
+                        "send and appends them to logs/error.log."],
+        ["db (Postgres 17)", "The refreshed data files as tables; table _release says which release it holds. Port only on "
                              "the server itself (access through an SSH tunnel). Can be swapped for the team's Neon "
                              "database with DATABASE_URL."],
     ], [3.2 * cm, WIDTH - 3.2 * cm]), Spacer(1, 4),
