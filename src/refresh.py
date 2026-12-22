@@ -7,6 +7,7 @@ Commands (on the server: docker compose exec scheduler python src/refresh.py <co
     status                        releases on disk, the one online, the last result and the next refresh
     rollback                      put the previous release back online (website and database)
     load-db                       copy the release that is online into the database again
+    test-signal                   send a test signal to Healthchecks.io (HEALTHCHECK_URL)
 
 How a refresh works
 -------------------
@@ -82,6 +83,8 @@ STEP_TIMEOUT_HOURS = float(_env("STEP_TIMEOUT_HOURS", "6"))
 CHECK_EVERY_SECONDS = int(_env("CHECK_EVERY_SECONDS", "900"))  # how often the scheduler looks at the clock
 AUTO_IMPORT_DIR = _env("AUTO_IMPORT_DIR", "")  # the scheduler imports this folder when nothing is online
 NOTIFY_URL = _env("NOTIFY_URL", "")  # optional webhook (Slack, Discord, ntfy ...) told about every result
+# Secret address of a check at Healthchecks.io: it sends an email when an update fails or when no update arrives in time
+HEALTHCHECK_URL = _env("HEALTHCHECK_URL", "")
 
 SRC = Path(__file__).resolve().parent
 PROJECT = SRC.parent
@@ -258,6 +261,23 @@ def notify(message: str) -> None:
         urllib.request.urlopen(request, timeout=20).close()
     except OSError as error:  # a broken webhook must never stop the refresh
         error_log.log_error("backend:refresh.py", f"notification failed: {error!r}")
+
+
+def signal_healthcheck(ok: bool, message: str) -> bool:
+    """Tell Healthchecks.io how an update ended (https://healthchecks.io/docs/http_api/). True = the signal arrived.
+
+    The address is secret (whoever knows it can send signals), so it never enters the log; error details stay here too.
+    """
+    if not HEALTHCHECK_URL:
+        return False
+    try:
+        address = HEALTHCHECK_URL.rstrip("/") + ("" if ok else "/fail")
+        urllib.request.urlopen(urllib.request.Request(address, data=message.encode()), timeout=20).close()
+        return True
+    except Exception as error:  # a wrong address or an outage there must never stop the refresh
+        reason = getattr(error, "code", None) or type(error).__name__
+        error_log.log_error("backend:refresh.py", f"signal to Healthchecks.io failed: {reason}")
+        return False
 
 
 def package_versions() -> dict:
@@ -464,10 +484,12 @@ def guarded(store: Store, kind: str, body) -> Path:
             store.write_status(state="failed", message=message[:2000])
             notify(f"EV charging app: {kind} {release_id} FAILED, {current.name if current else 'nothing'} stays "
                    f"online. {message[:500]}")
+            signal_healthcheck(False, f"{kind} {release_id} failed; details: logs/refresh-{release_id}.log")
             log.close()
             raise
         store.write_status(state="ok", message="", last_success=datetime.now(TIMEZONE).isoformat(timespec="seconds"))
         notify(f"EV charging app: {kind} done, release {release.name} is online.")
+        signal_healthcheck(True, f"{kind} done, release {release.name} is online")
         log.close()
         return release
 
@@ -658,6 +680,7 @@ def recover_interrupted(store: Store) -> bool:
         return False
     error_log.log_error("backend:refresh.py", message)
     notify(f"EV charging app: {message}.")
+    signal_healthcheck(False, "an update was interrupted; details: logs/error.log")
     print(f"Scheduler: {message}", flush=True)
     return True
 
@@ -707,6 +730,7 @@ def main(argv=None) -> int:
     back = commands.add_parser("rollback", help="put the previous release online again")
     back.add_argument("--no-db", action="store_true")
     commands.add_parser("load-db", help="copy the release that is online into the database again")
+    commands.add_parser("test-signal", help="send a test signal to Healthchecks.io")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
@@ -728,6 +752,12 @@ def main(argv=None) -> int:
             if current is None:
                 raise RefreshError("nothing is online")
             load_database(current / "data" / "processed", current.name, Log())
+        elif args.command == "test-signal":
+            if not HEALTHCHECK_URL:
+                raise RefreshError("HEALTHCHECK_URL is not set in .env")
+            if not signal_healthcheck(True, "test signal"):
+                raise RefreshError("the signal did not arrive; check HEALTHCHECK_URL (reason in logs/error.log)")
+            print("The signal arrived at Healthchecks.io.")
     except RefreshError as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1

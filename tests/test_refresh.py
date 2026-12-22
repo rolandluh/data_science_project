@@ -6,7 +6,9 @@ the right to create them they are skipped.
 """
 import json
 import os
+import threading
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pandas as pd
@@ -36,6 +38,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(RF, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(RF, "MIN_FREE_GB", 0)
     monkeypatch.setattr(RF, "NOTIFY_URL", "")
+    monkeypatch.setattr(RF, "HEALTHCHECK_URL", "")
     return RF.Store(tmp_path / "data-root")
 
 
@@ -232,6 +235,69 @@ def test_failing_step_keeps_the_current_release(store, monkeypatch):
     with pytest.raises(RF.RefreshError):
         RF.refresh(store, use_db=False)
     assert store.current() == before
+
+
+@pytest.fixture
+def healthcheck(store, monkeypatch, tmp_path):
+    """A local server in the place of Healthchecks.io; returns the signals it received."""
+    received = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append((self.path, self.rfile.read(int(self.headers["Content-Length"])).decode()))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(RF, "HEALTHCHECK_URL", f"http://127.0.0.1:{server.server_port}/secret-id")
+    monkeypatch.setattr(RF.error_log, "LOG_PATH", tmp_path / "error.log")
+    yield received
+    server.shutdown()
+    server.server_close()
+
+
+def test_healthcheck_hears_about_success_and_failure(store, fake_pipeline, healthcheck, monkeypatch):
+    online_release(store)
+    release = RF.refresh(store, use_db=False)
+    assert healthcheck == [("/secret-id", f"refresh done, release {release.name} is online")]
+
+    def failing(step, cwd, env, log):
+        raise RF.RefreshError("password=secret")
+
+    monkeypatch.setattr(RF, "run_step", failing)
+    with pytest.raises(RF.RefreshError):
+        RF.refresh(store, use_db=False)
+    path, message = healthcheck[1]
+    assert len(healthcheck) == 2 and path == "/secret-id/fail" and "secret" not in message
+
+
+def test_healthcheck_hears_about_an_interrupted_update(store, healthcheck):
+    online_release(store)
+    store.write_status(state="running")
+    assert RF.recover_interrupted(store)
+    assert [path for path, _ in healthcheck] == ["/secret-id/fail"]
+
+
+@pytest.mark.parametrize("address", ["http://127.0.0.1:1/secret-id", "secret-id without http"])
+def test_unreachable_healthcheck_never_stops_the_update(store, fake_pipeline, monkeypatch, tmp_path, address):
+    monkeypatch.setattr(RF, "HEALTHCHECK_URL", address)
+    monkeypatch.setattr(RF.error_log, "LOG_PATH", tmp_path / "error.log")
+    online_release(store)
+    release = RF.refresh(store, use_db=False)
+    assert store.current() == release
+    log = (tmp_path / "error.log").read_text()
+    assert "signal to Healthchecks.io failed" in log and "secret-id" not in log
+
+
+def test_test_signal_command(store, healthcheck, monkeypatch, capsys):
+    monkeypatch.setattr(RF, "DATA_ROOT", store.root)
+    assert RF.main(["test-signal"]) == 0 and healthcheck == [("/secret-id", "test signal")]
+    monkeypatch.setattr(RF, "HEALTHCHECK_URL", "")
+    assert RF.main(["test-signal"]) == 1
 
 
 def test_cleanup_keeps_newest_releases_and_rollback_goes_back(store, fake_pipeline, monkeypatch):

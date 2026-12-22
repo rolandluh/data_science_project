@@ -176,6 +176,7 @@ string and run `docker compose up -d`.
 | `RETRAIN_MAX_SPEARMAN_DROP` | `0.05` | Largest allowed drop of the rank correlation after a retraining |
 | `MIN_FREE_GB` | `5` | A refresh does not start with less free disk space |
 | `NOTIFY_URL` | empty | Webhook told about every refresh result |
+| `HEALTHCHECK_URL` | empty | Secret address of a check at Healthchecks.io: email when an update fails or does not arrive in time (test: `python src/refresh.py test-signal`) |
 
 ## Limits
 

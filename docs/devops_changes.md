@@ -12,7 +12,7 @@ are now built and tested.
 |---|---|---|
 | 1. Reliable downloads | New data can be fetched without a person | Built, tested, pushed; pull request to be opened |
 | 2. Web interface and database | Results can be queried; safe database update | Built, tested, pushed; pull request to be opened |
-| 3. Monthly update | New data every month without a laptop | Exists in the code for every 61 days, runs on the server; 30 days still to be set |
+| 3. Monthly update | New data every month without a laptop | Exists in the code, every 30 days; needs a server |
 | 4. Automatic deployment | A merge into `main` goes online by itself | Exists in the code; skips itself until a server is entered |
 | 5. Setup and upload scripts | Server setup and model upload with one command each | Server setup exists; model upload planned |
 
@@ -28,14 +28,14 @@ Start here when you continue the work. State: 22 December 2026. Goal: online bef
 | 2 | Approve and merge them | Roland or Marko | Both are in `main` |
 | 3 | Confirm the hosting plan: one server with 8 GB of memory that also runs the monthly update (recommended) | Team | Decision is made |
 | 4 | Rent the server, about 8 to 15 euros a month | Arun | The server can be reached |
-| 5 | Change the update from 61 to 30 days (`REFRESH_INTERVAL_DAYS`) | Code | Default and guide say 30 |
-| 6 | Send a signal to Healthchecks.io after every successful update. This needs a new setting; `NOTIFY_URL` does not fit, because it also reports failures | Code | A test update appears at Healthchecks.io |
+| 5 | Done: the update runs every 30 days instead of 61 (branch `feature/flask-api`) | Code | Done |
+| 6 | Done: the update sends a signal to Healthchecks.io (branch `feature/reliable-downloads`) | Code | Done |
 | 7 | Write the monitoring script: age of the data, size of the database, unusual change of the predictions | Code | It warns in a test |
 | 8 | Run `deploy/setup-server.sh` and copy the data folder with the trained model to the server | Arun | The website opens |
 | 9 | Run one complete update on the server. This has never been tested from start to finish | Arun | The status page shows a new release |
 | 10 | Enter the server in the GitHub secrets: `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS` | Roland | A merge into `main` updates the website |
 | 11 | Set up the website check at Better Stack with the address of the website | Arun | A test alert arrives by email |
-| 12 | Set up the update check at Healthchecks.io: period 30 days, grace time 5 days | Arun | The first signal arrives |
+| 12 | Connect Healthchecks.io, see "How to connect Healthchecks.io" | Arun | The test signal arrives |
 | 13 | Require passing tests before a merge into `main` | Roland | The setting is active |
 | 14 | Automatic return to the previous version after a faulty deployment | Code | A faulty test version is undone |
 
@@ -158,7 +158,7 @@ two automations. Three questions matter to us, and free tools answer them:
 | Question | Tool | Cost | State |
 |---|---|---|---|
 | Is the website reachable? | Better Stack opens the page regularly and sends an email when it fails | Free: 10 checks | Account exists; set up when the site is online |
-| Did the monthly update run? | Healthchecks.io expects a signal from every update and sends an email when it is missing; it allows up to 365 days between two signals | Free: 20 jobs | Account exists; the code must still send the signal |
+| Did the monthly update run? | Healthchecks.io expects a signal from every update and sends an email when it is missing; it allows up to 365 days between two signals | Free: 20 jobs | Account and code exist; the address must be entered on the server |
 | Why did something fail? | Log of the job on GitHub; `logs/error.log` on the server | Free | Exists in the code |
 
 The second question is the easiest to forget. An update that **fails** sends a message, but an update that **never
@@ -176,6 +176,20 @@ and a setting (`NOTIFY_URL`) that sends the result of every update to a chat.
 
 The third one is the most valuable for a data science project. It shows when new data no longer fits the model and
 retraining is needed.
+
+### How to connect Healthchecks.io
+
+The update opens a secret address at Healthchecks.io when it is finished. Healthchecks.io sends an email in two cases:
+the update reports a failure, or no signal arrives in time.
+
+1. At Healthchecks.io, add a check with the name "Monthly data update".
+2. Set the period to 30 days and the grace time to 5 days.
+3. Copy the address of the check. It starts with `https://hc-ping.com/`. Treat it like a password.
+4. On the server, enter it in the file `/opt/ev-charging/.env`: `HEALTHCHECK_URL=` followed by the address.
+5. Restart with `docker compose up -d`.
+6. Test with `docker compose exec scheduler python src/refresh.py test-signal`. The check turns green.
+
+If Healthchecks.io itself cannot be reached, the update continues normally.
 
 ### Free tools we compared
 
