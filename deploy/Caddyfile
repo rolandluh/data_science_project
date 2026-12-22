@@ -6,9 +6,14 @@
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 
-	# Frontend errors: the pages post them here, src/serve.py writes them to logs/error.log
+	# Frontend errors: the pages post them here, src/api.py writes them to logs/error.log
 	handle /log-error {
-		reverse_proxy errorlog:8000
+		reverse_proxy api:8000
+	}
+
+	# Results from the database (Flask, src/api.py)
+	handle /api/* {
+		reverse_proxy api:8000
 	}
 
 	# Refresh status for monitoring: release online, data dates, next refresh (no paths or error text)

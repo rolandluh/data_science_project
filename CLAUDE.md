@@ -13,7 +13,7 @@ python src/run_pipeline.py --rebuild --from optimize   # recompute from a step (
 python src/extract.py          # Download raw data (if missing) and generate processed files (skips if output exists)
 python src/serve.py            # Recommender at http://localhost:8000/app/, data explorer at /explorer/ (logs frontend errors to logs/error.log)
 python -m pytest tests         # Tests (features consistency, metrics, diagnostics, optimizer incl. JavaScript agreement via node)
-docker compose up -d --build   # Hosted stack (web, scheduler, errorlog, db); refresh every ~2 months via src/refresh.py (docs/deployment.md)
+docker compose up -d --build   # Hosted stack (web, scheduler, api, db); refresh every ~2 months via src/refresh.py (docs/deployment.md)
 ```
 
 ## Code conventions

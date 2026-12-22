@@ -26,7 +26,7 @@ atomic step, so visitors always get one complete release, never a mix of old and
    validated model (prepare -> predict -> optimize -> app_data). --retrain (or RETRAIN_MODEL=true) retrains instead,
    and the result is published only if it ranks sites at least as well as the current model (src/release_checks.py).
 5. src/release_checks.py checks the release. Only if every check passes is it loaded into the database
-   (one transaction, src/load_database.py --replace-all) and put online. Then the downloaded raw files and all but
+   (one transaction, src/load_database.py --website) and put online. Then the downloaded raw files and all but
    the newest KEEP_RELEASES releases are deleted. Any failure leaves the current release online and untouched.
 
 Every value that controls this is in the settings block below and can be set in the server's .env file.
@@ -402,9 +402,8 @@ def load_database(processed: Path, release_name: str, log: Log) -> None:
     if not (os.environ.get("DATABASE_URL") or os.environ.get("DATABASE_URL_UNPOOLED")):
         raise RefreshError("LOAD_DATABASE is on but DATABASE_URL is not set")
     log("Database: loading the release into a staging schema, then replacing the old tables in one transaction")
-    command = [sys.executable, "-u", str(SRC / "load_database.py"), "--processed", str(processed), "--replace-all",
-               "--release", release_name,
-               "--operators-xlsx", str(processed.parent / "raw" / "EV_Charging_Operators_Baden_Wuerttemberg.xlsx")]
+    command = [sys.executable, "-u", str(SRC / "load_database.py"), "--processed", str(processed), "--website",
+               "--release", release_name]
     process = subprocess.run(command, cwd=PROJECT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              encoding="utf-8", errors="replace")
     for line in process.stdout.splitlines():

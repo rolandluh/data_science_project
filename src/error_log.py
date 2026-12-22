@@ -2,10 +2,11 @@
 
 Importing this module installs a hook that logs uncaught exceptions of any pipeline script.
 Use log_error() for errors that are caught but should still be recorded.
-The browser app reports its errors through src/serve.py (POST /log-error), which calls log_error().
+The browser app reports its errors through src/serve.py or, on the server, src/api.py (POST /log-error).
 """
 from datetime import datetime
 from pathlib import Path
+import json
 import sys
 import threading
 import traceback
@@ -23,6 +24,18 @@ def log_error(source, message):
         LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
         with open(LOG_PATH, "a", encoding="utf-8") as file:
             file.write(entry)
+
+
+def log_frontend_report(body: bytes) -> bool:
+    """Log an error report of a web page (JSON with message, stack and url); False when it cannot be read."""
+    try:
+        report = json.loads(body or b"{}")
+        where = f" @ {str(report['url'])[:500]}" if report.get("url") else ""
+        log_error("frontend", f"{str(report.get('message', ''))[:2000]}{where}\n{str(report.get('stack', ''))[:4000]}")
+        return True
+    except Exception as error:  # a broken report must never break the server
+        log_error("backend", f"Could not read frontend error report: {error!r}")
+        return False
 
 
 def _excepthook(exc_type, exc, tb):

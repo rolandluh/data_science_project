@@ -28,6 +28,10 @@ separate schema (ev_staging); only when all of them loaded and their row counts 
 the new ones moved into place, in one transaction. Readers see either the complete old data or the complete new
 data, never a mix, and a failed load leaves the old data untouched. Tables this script did not create are kept.
 
+--website does the same for the tables that change with every refresh (WEBSITE_TABLES and the page files app_*) and
+leaves every other table alone. The monthly refresh uses it: it needs far less space than --replace-all (free Neon
+plan: 1 GB) and keeps tables whose files are not part of a release (operators, mock-up).
+
 Run it from the project folder with uv, which installs the three packages it needs:
 
     uv run src/load_database.py                 # load everything
@@ -694,6 +698,10 @@ ORDER BY 2 DESC
 """
 
 
+# Rebuilt by every data refresh (REFRESHED_OUTPUTS in src/refresh.py); src/api.py reads the app_ tables
+WEBSITE_TABLES = ("ladesaeulen", "nachfrage_luecke_500m_bw", "parkplaetze_bw", "parkplaetze_osm_bw",
+                  "parkplaetze_kombiniert_bw", "strassen_osm_bw", "strassenpunkte_osm_bw", "poi_osm_bw",
+                  "umspannwerke_osm_bw", "stromleitungen_osm_bw")
 STAGING = "ev_staging"  # schema the new data is loaded into before it replaces the old (--replace-all)
 RELEASE_TABLE = "_release"  # one row: which data release the database holds (--replace-all)
 
@@ -717,11 +725,12 @@ def write_release(connection, release: str, processed: Path) -> None:
                        (release, str(processed)))
 
 
-def swap_in_staging(connection) -> tuple[int, int]:
+def swap_in_staging(connection, keep_others: bool = False) -> tuple[int, int]:
     """In one transaction: drop the tables a previous run created in public and move the staged ones there.
 
     Only tables listed in public._dataset_info (and that list itself, and _release) count as ours; anything else in
-    public is left alone unless a new table has the same name. Returns (tables dropped, tables moved in).
+    public is left alone unless a new table has the same name. keep_others: only tables that were staged are replaced, and
+    their rows in _dataset_info are updated. Returns (tables dropped, tables moved in).
     """
     from psycopg import sql
 
@@ -734,7 +743,12 @@ def swap_in_staging(connection) -> tuple[int, int]:
         ours = set()
         if INFO_TABLE in public:
             ours = {row[0] for row in connection.execute(f"SELECT table_name FROM public.{INFO_TABLE}").fetchall()}
-        old = sorted((ours | {INFO_TABLE, RELEASE_TABLE} | set(staged)) & public)
+        if keep_others and INFO_TABLE in public:
+            connection.execute(f"""INSERT INTO {STAGING}.{INFO_TABLE} (table_name, source_file, description, row_count,
+                column_list, metadata, loaded_at, used_by)
+                SELECT table_name, source_file, description, row_count, column_list, metadata, loaded_at, used_by
+                FROM public.{INFO_TABLE} ON CONFLICT (table_name) DO NOTHING""")
+        old = sorted(((set() if keep_others else ours) | {INFO_TABLE, RELEASE_TABLE} | set(staged)) & public)
         for name in old:
             connection.execute(sql.SQL("DROP TABLE public.{} CASCADE").format(sql.Identifier(name)))
         for name in staged:
@@ -845,12 +859,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                         help="operators workbook (default: %(default)s)")
     parser.add_argument("--replace-all", action="store_true",
                         help="load everything into a staging schema, then replace the old tables in one transaction")
-    parser.add_argument("--release", default="manual", help="release name stored in the _release table (--replace-all)")
+    parser.add_argument("--website", action="store_true",
+                        help="like --replace-all, but only for the tables that every refresh changes; keeps all others")
+    parser.add_argument("--release", default="manual",
+                        help="release name stored in the _release table (--replace-all, --website)")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    if args.replace_all and args.only:
-        raise SystemExit("--replace-all replaces every table, so it cannot be combined with --only")
+    if sum(map(bool, (args.replace_all, args.website, args.only))) > 1:
+        raise SystemExit("use only one of --replace-all, --website and --only")
+    staged_load = args.replace_all or args.website
 
     if not args.processed.is_dir():
         raise SystemExit(f"Data folder not found: {args.processed}")
@@ -868,6 +886,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     found += extra
     names = [name for source in found for name in source.tables]
     wanted = set(args.only or names)
+    if args.website:
+        wanted = {name for name in names if name in WEBSITE_TABLES or name.startswith("app_")}
+        if not {"app_candidates", "app_stations"} <= wanted:
+            raise SystemExit(f"{args.processed} has no page files (app/candidates.json, app/stations.json)")
     if unknown := sorted(wanted - set(names)):
         raise SystemExit(f"Unknown table(s): {', '.join(unknown)}\nTables: {', '.join(names)}")
     for path in left_out:
@@ -880,12 +902,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         connection = psycopg.connect(database_url(), autocommit=True, connect_timeout=30,
                                      application_name="ev-data-migration")
-        if args.replace_all:
+        if staged_load:
             start_staging(connection)
         else:
             connection.execute(INFO_DDL)
         print(f"Connected to database {connection.info.dbname} on {connection.info.host}"
-              f"{f' (loading into schema {STAGING} first)' if args.replace_all else ''}\n")
+              f"{f' (loading into schema {STAGING} first)' if staged_load else ''}\n")
 
     started_all, tables_done, rows_done = time.perf_counter(), 0, 0
     for source in found:
@@ -923,9 +945,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if connection is not None:
         with connection.cursor() as cursor:
             cursor.executemany(USED_BY_UPDATE, [(used, name) for name, used in USED_BY.items()])
-        if args.replace_all:
+        if staged_load:
             write_release(connection, args.release, args.processed)
-            dropped, moved = swap_in_staging(connection)
+            dropped, moved = swap_in_staging(connection, keep_others=args.website)
             print(f"Replaced {dropped} old tables with {moved} new ones in one transaction (release {args.release}).")
         sizes = connection.execute(SIZES).fetchall()
         total = connection.execute("SELECT pg_database_size(current_database())").fetchone()[0]

@@ -5,10 +5,9 @@ The browser posts errors to /log-error; they are appended to logs/error.log.
 """
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import json
 import sys
 
-from error_log import log_error
+from error_log import log_frontend_report
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_BODY = 20_000
@@ -28,13 +27,8 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path != "/log-error":
             self.send_error(404)
             return
-        try:
-            length = min(int(self.headers.get("Content-Length", 0)), MAX_BODY)
-            report = json.loads(self.rfile.read(length) or b"{}")
-            where = f" @ {report['url']}" if report.get("url") else ""
-            log_error("frontend", f"{str(report.get('message', ''))[:2000]}{where}\n{str(report.get('stack', ''))[:4000]}")
-        except Exception as error:  # a broken report must never break the server
-            log_error("backend:serve.py", f"Could not read frontend error report: {error!r}")
+        length = min(int(self.headers.get("Content-Length") or 0), MAX_BODY)
+        if not log_frontend_report(self.rfile.read(length)):
             self.send_error(400)
             return
         self.send_response(204)
