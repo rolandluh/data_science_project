@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 import sklearn
 
+import download as D
 import load_database as LD
 import refresh as RF
 import release_checks as RC
@@ -53,6 +54,8 @@ def write_file(processed: Path, name: str, rows: int = 100, occ: float = 0.2) ->
     path.parent.mkdir(parents=True, exist_ok=True)
     if name == "ladesaeulen.json":
         _json(path, {"columns": ["id", "Breitengrad", "Längengrad"], "rows": [[i, 48.5, 9.0] for i in range(rows)]})
+    elif name == "app/scenarios.json":
+        _json(path, {"meta": {"version": APP_VERSION}, "factors": {f"08{i:03d}": {"2030": 1.2} for i in range(RC.DISTRICTS)}})
     elif name.startswith("app/"):
         _json(path, {"meta": {"version": APP_VERSION}, "columns": ["a"], "rows": [[i] for i in range(rows)]})
     elif name == "model/model_meta.json":
@@ -71,7 +74,7 @@ def write_file(processed: Path, name: str, rows: int = 100, occ: float = 0.2) ->
         _json(path, {"columns": ["a"], "rows": [[i] for i in range(rows)]})
 
 
-ALL_FILES = sorted(set(RC.APP_FILES + RC.LAYER_FILES + RC.TRAINING_FILES + RC.MODEL_FILES + list(RF.REFRESHED_OUTPUTS)
+ALL_FILES = sorted(set(RC.APP_FILES + RC.LAYER_FILES + RC.TRAINING_FILES + RC.INPUT_FILES + RC.MODEL_FILES + list(RF.REFRESHED_OUTPUTS)
                        + RF.RESCORED + ["model/rf_monotone_weighted.joblib"]))
 
 
@@ -120,15 +123,15 @@ def test_newest_register_picks_latest_date_and_resolves_links():
     page = ('<a href="/files/Ladesaeulenregister_BNetzA_2026-09-01.csv">old</a>'
             '<a href="https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.csv">new</a>'
             '<a href="https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.xlsx">excel</a>')
-    url, date = RF.newest_register(page, base="https://www.example.de/page.html")
+    url, date = D.newest_register(page, base="https://www.example.de/page.html")
     assert (url, date) == ("https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.csv", "2026-12-08")
-    url, _ = RF.newest_register(page.split("<a href=\"https")[0], base="https://www.example.de/page.html")
+    url, _ = D.newest_register(page.split("<a href=\"https")[0], base="https://www.example.de/page.html")
     assert url == "https://www.example.de/files/Ladesaeulenregister_BNetzA_2026-09-01.csv"
 
 
 def test_newest_register_without_link_raises():
     with pytest.raises(ValueError):
-        RF.newest_register("<html>no csv here</html>")
+        D.newest_register("<html>no csv here</html>")
 
 
 def test_refresh_is_due_only_after_interval_at_refresh_hour(store, monkeypatch):
@@ -199,6 +202,25 @@ def test_broken_download_is_not_published(store, fake_pipeline, monkeypatch):
     assert not list(store.releases.glob("*.partial")) and store.complete_releases() == [before]
 
 
+def test_kept_files_are_reported_as_not_refreshed(store, fake_pipeline, monkeypatch):
+    before = online_release(store)
+
+    def parking_server_down(step, cwd, env, log):
+        processed = Path(cwd) / "data" / "processed"
+        assert env[D.PREVIOUS_ENV] == str(before / "data" / "processed")
+        for name in RF.REFRESHED_OUTPUTS:
+            if name != "parkplaetze_osm_bw.geojson" and not (processed / name).exists():
+                write_file(processed, name, rows=101)  # new content; the parking file stays as it was
+        write_all(processed, only_missing=True)
+        return 0.0
+
+    monkeypatch.setattr(RF, "run_step", parking_server_down)
+    manifest = json.loads((RF.refresh(store, use_db=False) / "release.json").read_text(encoding="utf-8"))
+    assert manifest["kept_files"] == ["parkplaetze_osm_bw.geojson"]
+    assert "OpenStreetMap parking (Overpass)" not in manifest["refreshed_sources"]
+    assert "MobiData BW parking" in manifest["refreshed_sources"]
+
+
 def test_failing_step_keeps_the_current_release(store, monkeypatch):
     before = online_release(store)
     monkeypatch.setattr(RF, "discover_register", lambda: (_ for _ in ()).throw(OSError("offline")))
@@ -243,6 +265,15 @@ def test_import_needs_the_training_data(store, fake_pipeline, tmp_path):
     assert store.current() is None
 
 
+def test_import_needs_the_future_demand_workbook(store, fake_pipeline, tmp_path):
+    team = tmp_path / "team" / "data"
+    write_all(team / "processed")
+    (team / "processed" / "future_demand_now_bw.xlsx").unlink()
+    with pytest.raises(RF.RefreshError, match="future_demand_now_bw.xlsx"):
+        RF.import_release(store, team.parent, use_db=False)
+    assert store.current() is None
+
+
 def test_import_copies_static_inputs_but_not_downloads_or_history(store, fake_pipeline, tmp_path):
     team = tmp_path / "team" / "data"
     write_all(team / "processed")
@@ -269,6 +300,7 @@ def test_checks_pass_on_a_complete_release(tmp_path):
     write_all(tmp_path)
     assert [c for c in RC.check_files(tmp_path) if c[0] == RC.ERROR] == []
     assert RC.check_app_version(tmp_path, Path("app/app.js")) == []
+    assert RC.check_future_demand(tmp_path) == []
     assert RC.check_register_in_bw(tmp_path) == [] and RC.check_predictions(tmp_path) == []
     assert RC.check_sklearn(tmp_path) == []
 
@@ -279,12 +311,14 @@ def test_checks_find_problems(tmp_path):
     write_all(new)
     write_file(new, "app/candidates.json")
     _json(new / "app" / "cells.json", {"meta": {"version": -1}, "rows": []})
+    _json(new / "app" / "scenarios.json", {"meta": {"version": APP_VERSION}, "factors": {}})
     _json(new / "ladesaeulen.json", {"columns": ["Breitengrad", "Längengrad"], "rows": [[52.5, 13.4]] * 100})
     write_file(new, "model/candidate_predictions.parquet", occ=1.7)
     write_file(new, "poi_osm_bw.geojson", rows=50)
     (new / "model" / "rf_monotone_weighted.joblib").write_bytes(b"another forest")
 
     assert "app/cells.json" in RC.check_app_version(new, Path("app/app.js"))[0][1]
+    assert "0 of 44 districts" in RC.check_future_demand(new)[0][1]
     assert "outside Baden-Württemberg" in RC.check_register_in_bw(new)[0][1]
     assert "outside 0..1" in RC.check_predictions(new)[0][1]
     drop = RC.check_row_counts(new, old, ["poi_osm_bw.geojson", "kreise_bw.geojson"], 0.2)

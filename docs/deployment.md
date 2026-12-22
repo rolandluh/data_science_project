@@ -41,7 +41,10 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
   in with one transaction (`load_database.py --replace-all`). Readers see the complete old or the complete new data.
 - After a successful refresh the downloaded raw files and all but the newest two releases are deleted
   (`KEEP_RELEASES`). The previous release stays for a rollback.
-- If anything fails (download, pipeline step, check, database), the new release is deleted and the current one stays
+- Every download is tried four times and saved only when complete (`src/download.py`). If MobiData BW or OpenStreetMap
+  stays unreachable, the refresh keeps that source's file of the current release and lists it under `kept_files` in
+  `release.json`; the other sources are still refreshed.
+- If anything else fails (pipeline step, check, database), the new release is deleted and the current one stays
   online and untouched. The failure is written to `logs/error.log`, the refresh log and `refresh-status.json`, and
   sent to `NOTIFY_URL` if set. The scheduler tries again the next night.
 - If a refresh is killed from outside (the server runs out of memory, the container restarts, the server
@@ -76,7 +79,9 @@ of every file) and scores the new candidates and cells with it. The model is cha
 
 ## Checks before a release goes online (`src/release_checks.py`)
 
-1. Every file the pages and the model need exists, and every JSON / GeoJSON file can be read.
+1. Every file the pages and the model need exists (also `future_demand_now_bw.xlsx`), every JSON / GeoJSON file can be
+   read, and the page has future demand factors for all 44 districts. Without them the optimizer would only warn and
+   use a flat growth rate.
 2. The page files have the data version `app/app.js` expects.
 3. No refreshed file lost more than 20 % of its rows against the current release (`MAX_ROW_DROP`), which catches a
    broken or partial download.
@@ -108,7 +113,7 @@ and set `REPO_URL=git@github.com:rolandluh/data_science_project.git`.
 
 **3. Copy the team's data folder** to the server. It must contain the training data and, ideally, the trained model:
 `data/processed/` with `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet`, `historie_bw.geojson`,
-`auslastung_stundenprofil_bw.json`, `virtuelle_standorte_bw.parquet` and `model/`, plus `data/raw/` with the files
+`auslastung_stundenprofil_bw.json`, `virtuelle_standorte_bw.parquet`, `future_demand_now_bw.xlsx` and `model/`, plus `data/raw/` with the files
 added by hand (KBA grid, income, traffic counts, street parking). Leave out the weekly history:
 
 ```bash

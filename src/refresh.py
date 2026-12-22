@@ -34,7 +34,6 @@ Every value that controls this is in the settings block below and can be set in 
 from __future__ import annotations
 
 import argparse
-import html
 import json
 import os
 import platform
@@ -50,11 +49,11 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from fnmatch import fnmatch
 from pathlib import Path
-from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import error_log
 import release_checks as RC
+from download import PREVIOUS_ENV, discover_register
 
 # ---------------------------------------------------------------------------
 # Settings (environment variables, set in the server's .env file; defaults here)
@@ -113,11 +112,6 @@ RESCORED = ["model/candidates.parquet", "model/candidate_features.parquet", "mod
             "model/sensitivity.json"]
 SCORE_STEPS = ["extract", "prepare", "predict", "optimize", "app_data"]
 TRAIN_STEPS = ["analyze", "evaluate", "validate"]  # between prepare and predict
-
-REGISTER_PAGE = ("https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/"
-                 "DownloadundKontakt.html")
-REGISTER_LINK = re.compile(r"""href=["']([^"']*?Ladesaeulenregister[^"']*?(\d{4}-\d{2}-\d{2})\.csv)["']""", re.I)
-USER_AGENT = "ev-charging-refresh/1.0 (research pipeline)"
 
 
 class RefreshError(Exception):
@@ -278,21 +272,6 @@ def package_versions() -> dict:
     return found
 
 
-def newest_register(page: str, base: str = REGISTER_PAGE) -> tuple[str, str]:
-    """(url, date) of the newest charging register CSV linked on the download page."""
-    links = [(date, urljoin(base, html.unescape(href))) for href, date in REGISTER_LINK.findall(page)]
-    if not links:
-        raise ValueError("no Ladesaeulenregister_<date>.csv link on the Bundesnetzagentur download page")
-    date, url = max(links)
-    return url, date
-
-
-def discover_register() -> tuple[str, str]:
-    request = urllib.request.Request(REGISTER_PAGE, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return newest_register(response.read().decode("utf-8", errors="replace"))
-
-
 def next_refresh(store: Store, now: datetime) -> str | None:
     """When the scheduler will next refresh (local time), or None when nothing is online."""
     # A refresh may start at any check within the hour REFRESH_HOUR:00-:59 once the release is REFRESH_INTERVAL_DAYS
@@ -380,7 +359,7 @@ def checks(release: Path, previous: Path | None, mode: str) -> list[tuple[str, s
     processed = release / "data" / "processed"
     prev_processed = previous / "data" / "processed" if previous else None
     found = RC.check_files(processed) + RC.check_app_version(processed, PROJECT / "app" / "app.js")
-    found += RC.check_register_in_bw(processed) + RC.check_predictions(processed) + RC.check_sklearn(processed)
+    found += RC.check_future_demand(processed) + RC.check_register_in_bw(processed) + RC.check_predictions(processed) + RC.check_sklearn(processed)
     counted = list(REFRESHED_OUTPUTS) + RC.APP_FILES
     if mode == "import":  # new data from the team: differences are expected, so they are only reported
         found += [(RC.WARNING, m) for _, m in RC.check_row_counts(processed, prev_processed, counted, MAX_ROW_DROP)]
@@ -510,7 +489,8 @@ def refresh(store: Store, retrain: bool = RETRAIN_MODEL, use_db: bool = True) ->
 
         # Newest charging register; keep the current one if it is not newer or the page cannot be read
         to_delete = dict(REFRESHED_OUTPUTS)
-        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        # A source that is down after all attempts keeps its file of the release online (download.keep_previous)
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", PREVIOUS_ENV: str(previous / "data" / "processed")}
         register = before.get("register") or {}
         try:
             url, date = discover_register()
@@ -539,13 +519,19 @@ def refresh(store: Store, retrain: bool = RETRAIN_MODEL, use_db: bool = True) ->
 
         steps = SCORE_STEPS[:2] + (TRAIN_STEPS if retrain else []) + SCORE_STEPS[2:]
         timings = {step: run_step(step, partial, env, log) for step in steps}
+        # Byte-identical after a rebuild: the source was down and the file of the release online was kept
+        kept = {name: source for name, source in to_delete.items()
+                if (processed / name).is_file() and RC.sha256(processed / name) == RC.sha256(previous / "data" / "processed" / name)}
+        if kept:
+            log(f"WARNING: not refreshed, same as the current release: {', '.join(kept)}")
         processed_meta = json.loads((processed / "model" / "model_meta.json").read_text(encoding="utf-8"))
         manifest = {
             "release": release_id, "created": now.isoformat(timespec="seconds"), "kind": mode,
             "based_on": previous.name, "register": register, "steps_minutes": timings,
             "model": {"trained": processed_meta.get("generated"), "variant": processed_meta.get("main_variant"),
                       "retrained_now": retrain},
-            "refreshed_sources": sorted(set(to_delete.values())), "versions": package_versions(),
+            "refreshed_sources": sorted({s for n, s in to_delete.items() if n not in kept}),
+            "kept_files": sorted(kept), "versions": package_versions(),
             "files": file_inventory(processed),
             "frozen_sha256": {name: RC.sha256(processed / name)
                               for name in RC.TRAINING_FILES + RC.model_files(processed) if (processed / name).is_file()},
@@ -580,11 +566,11 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
                 elif not target.exists() or target.stat().st_size != entry.stat().st_size:
                     shutil.copy2(entry, target)
             log(f"Static inputs in {store.static_raw}: {', '.join(sorted(p.name for p in store.static_raw.iterdir()))}")
-        missing_training = [n for n in RC.TRAINING_FILES if not (processed / n).is_file()]
+        missing_training = [n for n in RC.TRAINING_FILES + RC.INPUT_FILES if not (processed / n).is_file()]
         if missing_training:
-            raise RefreshError(f"the training data is incomplete: {', '.join(missing_training)} missing. These are built "
-                               f"from the weekly history on a team computer (src/extract_occupancy.py, "
-                               f"src/extract_profile.py); copy them into {data / 'processed'} and import again")
+            raise RefreshError(f"the data folder is incomplete: {', '.join(missing_training)} missing. These are built "
+                               f"on a team computer (src/extract_occupancy.py, src/extract_profile.py, "
+                               f"src/build_future_factors.py) and shared in the team's data folder; copy them into {data / 'processed'} and import again")
         if retrain:
             delete(processed, RC.model_files(processed), log, "retraining")
         has_model = (processed / "model" / "model_meta.json").is_file() and \
@@ -598,7 +584,7 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
                 url, date = discover_register()
                 env["CHARGERS_URL"], register = url, {"url": url, "date": date}
             except (OSError, ValueError) as error:
-                log(f"WARNING: register page not readable ({error}); extract.py uses its fixed release")
+                log(f"WARNING: register page not readable ({error}); extract.py tries again")
         else:
             match = re.search(r"(\d{4}-\d{2}-\d{2})", " ".join(p.name for p in (data / "raw").glob("Ladesaeulenregister_*")))
             register = {"url": None, "date": match.group(1) if match else None}
