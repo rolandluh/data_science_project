@@ -97,7 +97,7 @@ The history download is separate and large (about 20 GB for all weeks in 2026). 
 ## Hosting on a server (Docker)
 
 The app runs on one Linux server in Docker containers (web server with automatic HTTPS, scheduler, error log,
-Postgres) and refreshes its data on its own about every two months: newest charging register, parking and
+Postgres) and refreshes its data on its own about every month: newest charging register, parking and
 OpenStreetMap data; candidates are scored again with the trained model, every release is checked before it goes
 online, and the old data is replaced in one step on the website and in the database. Setup, commands and limits:
 `docs/deployment.md`; overview with diagrams: `docs/deployment_workflow.pdf`.

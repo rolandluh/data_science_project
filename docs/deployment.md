@@ -1,7 +1,7 @@
 # Deployment: hosting the app on a server with automatic data refresh
 
 The recommender page (`app/`), the data explorer (`explorer/`) and the concept mock-up (`mockup/`) run on one rented
-Linux server (a virtual private server) in Docker containers. Every two months the server downloads the newest data on
+Linux server (a virtual private server) in Docker containers. Every month the server downloads the newest data on
 its own, scores the candidate sites again with the trained model, checks the result, replaces the data in the
 database and on the website, and deletes the old files. Nobody has to be logged in for this.
 
@@ -12,7 +12,7 @@ Overview as a PDF with diagrams: `docs/deployment_workflow.pdf` (built by `pytho
 | Container | Image | What it does |
 |---|---|---|
 | `web` | Caddy (web server) | Serves the pages and the data files of the release that is online; gets a certificate for a secure connection (HTTPS) automatically when a domain is set; passes `/api/` and the pages' error reports to `api` |
-| `scheduler` | this project (`Dockerfile`) | Imports the team's data on the first start, then runs `src/refresh.py` about every two months |
+| `scheduler` | this project (`Dockerfile`) | Imports the team's data on the first start, then runs `src/refresh.py` about every month |
 | `api` | this project | `src/api.py` (Flask, run by Gunicorn): results from the database as JSON under `/api/`, and the pages' error reports to `logs/error.log` |
 | `db` | Postgres 17 | Holds the refreshed data files as tables (`src/load_database.py --website`); reachable only from the server itself |
 
@@ -51,7 +51,7 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
 
 ## What is refreshed and what stays fixed
 
-| Data | Refreshed every two months? | Why |
+| Data | Refreshed every month? | Why |
 |---|---|---|
 | Charging register (Bundesnetzagentur) | Yes, when a newer file is published | The newest `Ladesaeulenregister_<date>.csv` is found on the official download page; existing stations lower the predictions of nearby candidates |
 | Supply gap layer | Yes, with the register | Uses the register |
@@ -188,7 +188,7 @@ Update the database by hand (what the refresh does): `python src/load_database.p
 | `DATABASE_URL` | the database container | Other Postgres database to load (for example Neon) |
 | `LOAD_DATABASE` | `true` | `false` = no database load |
 | `MAX_DATABASE_MB` | `900` | A database load stops above this size and the old data stays (the free Neon plan ends at 1 GB); `0` = no limit |
-| `REFRESH_INTERVAL_DAYS` | `61` | Age of the release after which it is refreshed |
+| `REFRESH_INTERVAL_DAYS` | `30` | Age of the release after which it is refreshed |
 | `REFRESH_HOUR` | `3` | Local hour at which a due refresh starts |
 | `KEEP_RELEASES` | `2` | Releases kept on disk |
 | `RETRAIN_MODEL` | `false` | Retrain at every refresh (gated) |

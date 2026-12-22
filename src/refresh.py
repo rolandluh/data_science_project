@@ -70,7 +70,7 @@ def _flag(name, default):
 
 
 DATA_ROOT = Path(_env("DATA_ROOT", "/data"))  # releases, static inputs and status (a Docker volume on the server)
-REFRESH_INTERVAL_DAYS = int(_env("REFRESH_INTERVAL_DAYS", "61"))  # ~ every two months
+REFRESH_INTERVAL_DAYS = int(_env("REFRESH_INTERVAL_DAYS", "30"))  # ~ every month
 REFRESH_HOUR = int(_env("REFRESH_HOUR", "3"))  # local hour at which a due refresh starts (at night)
 TIMEZONE = ZoneInfo(_env("TZ", "Europe/Berlin"))
 KEEP_RELEASES = int(_env("KEEP_RELEASES", "2"))  # the one online and the one before it, for rollback
