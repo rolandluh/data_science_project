@@ -237,6 +237,24 @@ sizing, lifetime profit and ranking; each Kreis's own supply trend; lifetime 10 
 - Tests: Kreis factors from a test workbook (state row, supply variants, missing Kreis, non-positive factors, missing
   file), the real workbook covers all 44 Kreise, break-even uses the median Kreis. 68 pass, 9 skipped.
 
+## Retraining on data up to 20 Dec 2026 (23 Dec 2026)
+
+Decisions and reasons: `demand_estimation_v2.md` §2–5, §7, §8.
+
+- **History:** `src/extract_history.py` downloads and converts the weekly files (47 weeks; week 41 rebuilt from daily files,
+  week 50 not published). Daily usage now covers 28 Jan – 20 Dec 2026, 11,496 stations.
+- **Corrections** in `src/prepare.py`: season, idle gaps of the change-only feed (22,770 days added), stuck status
+  (17,165 station-days left out), deer GmbH (25,296 station-days left out). 5,298 site parts, mean occupancy AC 0.147, DC 0.114.
+- **Model code** in `src/demand_model.py`, comparison in `src/compare_models.py` (sites of the new-site test left out).
+  Chosen: `extra_trees`. Old model names (`rf_*`) are handled by `src/refresh.py`.
+- **Final test** only with `--final-test`; run once. `metrics.md` now has 95 % ranges and a score with the operator unknown.
+- **Effect on the recommendations** (whole BW, placeholder budgets): AC 1,328 profitable candidates (was 1,856), 45 picks;
+  DC 4,641 (was 5,063), 12 picks. Sizes stay at 2.
+- **Backtest**, observed occupancy of the picks, model / as in the app / nearest neighbours / random: AC 18.7 / 19.1 / 18.7 /
+  12.6 %; DC 22.0 / 17.8 / 15.3 / 14.2 %.
+- **Low-confidence distance** 10 km (was 3 km), same rule; 10.0 % of candidates flagged (was 15.9 %).
+- Rerun: `python src/run_pipeline.py --rebuild --from analyze --final-test` (15 min). 71 tests pass, 12 skipped.
+
 ## Open points for the team
 
 1. Sizes stay at 2 almost everywhere with the current costs and predictions (see above). Expected given the costs,

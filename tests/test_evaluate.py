@@ -100,3 +100,18 @@ def test_backtest_perfect_model_beats_random():
     assert model["mean_occupancy"] > rnd["mean_occupancy"] > rows["nearest neighbours"]["mean_occupancy"]
     assert model["mean_lifetime_profit"] >= rows["all test sites"]["mean_lifetime_profit"]
     assert "DC" not in bt
+
+
+def test_newsite_ranges_contain_the_score_and_rank_a_perfect_model_first():
+    rng = np.random.default_rng(0)
+    n = 120
+    y = rng.random(2 * n)
+    test = pd.DataFrame({"cls": ["AC"] * n + ["DC"] * n, "x": rng.uniform(0, 5e4, 2 * n), "y_coord": rng.uniform(0, 5e4, 2 * n),
+                         "y": y, E.P.MAIN_VARIANT: y, "knn": rng.random(2 * n), "supply_gap": rng.random(2 * n)})
+    ranges = E.newsite_ranges(test, draws=50)
+    for cls in ("AC", "DC"):
+        assert ranges[cls][E.P.MAIN_VARIANT]["spearman"][0] == pytest.approx(1)
+        value, low, high = ranges[cls]["nearest neighbours"]["spearman"]
+        assert low <= value <= high
+        assert ranges[cls]["nearest neighbours"]["gain"][1] > 0
+        assert "as in the app" not in ranges[cls]  # column missing: row left out

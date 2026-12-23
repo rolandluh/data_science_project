@@ -72,7 +72,7 @@
   },
   "model": {
     "title": "Prediction model",
-    "text": "A random forest trained on the usage of 4,583 sites. It predicts the mean occupancy per point at 2 points from features such as residents, income, electric-vehicle share, nearby stations and distance to major roads. It was validated with spatial cross-validation: whole regions are held out, so the score reflects new places, not neighbours of training sites. Metrics are in docs/results/metrics.md.",
+    "text": "An extra trees model (the average of 300 decision trees, separate for AC and DC), trained on the usage of 5,298 sites from January to December 2026. It predicts the mean occupancy per point at 2 points from features such as residents, income, electric-vehicle share, nearby stations, shops and other destinations, and distance to major roads. It was validated with spatial cross-validation: whole regions are held out, so the score reflects new places, not neighbours of training sites, and once on sites opened from 2025. The operator of a new site is unknown, which makes the ranking less certain, above all for DC. Metrics are in docs/results/metrics.md.",
     "ref": "Decision record v2 §3, §4; docs/results/metrics.md"
   },
   "limits": {
