@@ -1,52 +1,59 @@
 // Interactive guide: walks the user through the page one step at a time, like the tutorial of a game.
 // Each step highlights one part of the page and waits until the user has made a choice there (or lets the guide choose).
-// The guide only clicks and types into the normal inputs, so it never has its own copy of the page's logic.
+// A moving pointer with a speech bubble shows where to click. The guide only clicks and types into the normal inputs,
+// so it never has its own copy of the page's logic.
 import { byId, escapeHtml, setChecked } from "./util.js";
 import { toast } from "./status.js";
 
 // Example values for "Choose for me" (budgets come from defaults.json)
 const EXAMPLE = { town: "Tübingen", radiusKm: 15, kreis: "tübingen", charger: "both", layer: "layer-usage" };
-const ADVANCE_MS = 700; // pause after a one-click choice, so the user sees it before the next step
+const ADVANCE_MS = 900; // pause after a one-click choice, so the user sees it before the next step
 const PICK_ADVANCE_MS = 1300; // a clicked site first flies the map there and then opens its popup (app.js selectPick)
+const POINT_MS = 2400; // the pointer stays this long at one choice before it moves to the next one
+const GLIDE_MS = 650; // the pointer travels this long (same value as --tour-glide in app.css)
+const TYPE_MS = 70; // per letter when the guide types an example
 const GAP = 14; // px between the highlighted part and the card
 const PAD = 6; // px around the highlighted part
 const NARROW = 900; // px; below this inputs and results are drawers (app.css)
 
 const one = (selector) => document.querySelector(selector);
-
-function typeInto(id, value, eventName) {
-  const input = byId(id);
-  input.value = value;
-  input.dispatchEvent(new Event(eventName, { bubbles: true }));
-}
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const radioInput = (name, value) => `input[name="${name}"][value="${value}"]`;
+const radio = (name, value) => `${radioInput(name, value)} + span`; // the visible part of a radio button
+const chooseRadio = (name, value) => ({ at: radio(name, value), run: () => setChecked(one(radioInput(name, value)), true) });
 
 function buildSteps(app) {
   const { state, map } = app;
   const isDone = (label) => app.missingInputs().find((step) => step.label === label).done;
   const hasPicks = () => Boolean(one("#picks .pick"));
+  const openBudgets = () => app.activeTypes().filter((type) => !(state.budget[type] > 0));
   const layerOn = () => Boolean(one(".layer-card .switch input:checked"));
 
   // target: selectors, the first visible one is highlighted; also: a second part that stays bright
-  // advance: a click on this goes to the next step by itself; auto: what "Choose for me" does
+  // advance: a click on this goes to the next step by itself
+  // point: where the pointer goes and what it says, one after the other, until the step is done (then it shows Next)
+  // auto: what "Choose for me" does, one action after the other: click (at, run) or type (at, type, event)
   // results: the step needs complete inputs; optional: Next works without a choice
   return [
     {
       title: "Welcome! Let's find a charging site",
-      text: "This guide takes you through the page one step at a time. At each step you make a choice, and the page reacts. Nothing can break, and you can change every choice later.",
+      text: "This guide takes you through the page one step at a time. Follow the moving circle: it shows where to click. Nothing can break, and you can change every choice later.",
       next: "Start",
     },
     {
       panel: "sidebar", target: ['[data-tour="strategy"]'], info: "strategy",
       title: "Choose the strategy",
       text: "Click <b>Usage</b>: it looks for the most profitable sites for your budget. Coverage and Mix are planned for later.",
-      done: () => true, advance: 'input[name="strategy"]',
+      done: () => true, advance: 'input[name="strategy"]', keepPointing: true,
+      point: () => [{ at: radio("strategy", "usage"), say: "Click here" }],
     },
     {
       panel: "sidebar", target: ['[data-tour="area"]'], info: "area",
       title: "How do you want to set the area?",
       text: "Choose any you like. <b>Radius</b> is a circle around a town. <b>Landkreise</b> are whole districts.",
       done: () => Boolean(state.areaMode), advance: 'input[name="area-mode"]',
-      auto: () => setChecked(one('input[name="area-mode"][value="radius"]'), true),
+      point: () => [{ at: radio("area-mode", "radius"), say: "Choose this one…" }, { at: radio("area-mode", "kreis"), say: "…or this one" }],
+      auto: () => [chooseRadio("area-mode", "radius")],
     },
     {
       panel: "sidebar", target: ['[data-tour="area"]'], also: "#map",
@@ -58,14 +65,21 @@ function buildSteps(app) {
           : "Good, that is your centre. Now enter a <b>radius</b> in km, for example 15.";
       },
       done: () => isDone("Area"),
+      point: () => {
+        const onMap = { at: "#map", say: "…or click on the map" };
+        if (state.areaMode === "kreis") return [{ at: "#kreis-list li:not([hidden]) label", say: "Tick a district here…" }, onMap];
+        return state.center ? [{ at: "#radius", say: "Type the radius here" }] : [{ at: "#place", say: "Type a town here…" }, onMap];
+      },
       auto: () => {
         if (state.areaMode === "kreis") {
-          const box = one(`#kreis-list li[data-name^="${EXAMPLE.kreis}"] input`) || one("#kreis-list input");
-          setChecked(box, true);
-          return;
+          const example = `#kreis-list li[data-name^="${EXAMPLE.kreis}"]`;
+          const row = one(example) ? example : "#kreis-list li";
+          return [{ at: `${row} label`, run: () => setChecked(one(`${row} input`), true) }];
         }
-        if (!state.center) typeInto("place", EXAMPLE.town, "change");
-        if (!(state.radiusKm > 0)) typeInto("radius", EXAMPLE.radiusKm, "input");
+        return [
+          ...(state.center ? [] : [{ at: "#place", type: EXAMPLE.town, event: "change" }]),
+          ...(state.radiusKm > 0 ? [] : [{ at: "#radius", type: EXAMPLE.radiusKm, event: "input" }]),
+        ];
       },
     },
     {
@@ -73,15 +87,16 @@ function buildSteps(app) {
       title: "Choose the charger type",
       text: "<b>AC</b> is slower charging (11 kW) for longer stays. <b>DC</b> is fast charging (150 kW), for example near motorways. <b>Both</b> plans the two side by side.",
       done: () => isDone("Charger type"), advance: 'input[name="charger"]',
-      auto: () => setChecked(one(`input[name="charger"][value="${EXAMPLE.charger}"]`), true),
+      point: () => [{ at: radio("charger", "ac"), say: "Slow charging?" }, { at: radio("charger", "dc"), say: "Fast charging?" }, { at: radio("charger", "both"), say: "Or both?" }],
+      auto: () => [chooseRadio("charger", EXAMPLE.charger)],
     },
     {
       panel: "sidebar", target: ['[data-tour="budget"]'], info: "budget",
       title: "Set your budget",
       text: () => `How much do you want to invest? Enter an amount for ${app.activeTypes().join(" and ") || "your charger type"}. The page never spends more than this.`,
       done: () => isDone("Budget"),
-      auto: () => app.activeTypes().filter((type) => !(state.budget[type] > 0))
-        .forEach((type) => typeInto(`budget-${type}`, app.budgets[type], "input")),
+      point: () => openBudgets().slice(0, 1).map((type) => ({ at: `#budget-${type}`, say: `Type your ${type} budget here` })),
+      auto: () => openBudgets().map((type) => ({ at: `#budget-${type}`, type: app.budgets[type], event: "input" })),
     },
     {
       panel: "results", target: ["#summary-block"], info: "budget_summary", results: true,
@@ -96,13 +111,14 @@ function buildSteps(app) {
         : "There is no site to open with these inputs. Go back and try a larger area, a higher budget or another charger type, or switch between AC and DC here."),
       done: () => state.active !== null || !hasPicks(),
       advance: "#picks .pick-main, .near-item", delay: PICK_ADVANCE_MS,
-      auto: () => hasPicks() && one("#picks .pick-main").click(),
+      point: () => [{ at: "#picks .pick-main", say: "Click this site" }],
+      auto: () => [{ at: "#picks .pick-main", run: () => one("#picks .pick-main").click() }],
     },
     {
       panel: "map", target: [".pick-popup .leaflet-popup-content-wrapper", ".pick.is-active", ".near-item.is-active"],
       info: "lifetime_profit", results: true, when: () => state.active !== null,
       title: "Look at the site",
-      text: "This shows how many charging points to build and why, the investment, the profit and when it pays back. Street View shows the real place.",
+      text: "This shows how many charging points to build and why, the investment, the profit and when it pays back. Street View shows the real place. <b>Download Excel valuation</b> gives you revenue, costs and value for every year.",
       done: () => true,
     },
     {
@@ -114,7 +130,8 @@ function buildSteps(app) {
       title: "Explore the map",
       text: "Switch on any layer. <b>Expected usage</b> colours the map by how busy a station would be. <b>Existing stations</b> shows what is already there.",
       done: layerOn,
-      auto: () => setChecked(byId(EXAMPLE.layer), true),
+      point: () => [{ at: "#layer-usage + .knob", say: "Switch this on…" }, { at: "#layer-stations + .knob", say: "…or this one" }],
+      auto: () => [{ at: `#${EXAMPLE.layer} + .knob`, run: () => setChecked(byId(EXAMPLE.layer), true) }],
     },
     {
       panel: "sidebar", target: [".advanced"],
@@ -138,12 +155,25 @@ export function initTour(app) {
   let timer = 0;
   let shown = ""; // what the card shows now, so it is only rewritten when something changed
   let scrolled = false; // highlighted part already scrolled into view in this step
+  let spot = null; // where the pointer is and what it says: { at, say }
+  let pointKey = ""; // the choices the pointer visits now; a new list starts at its first entry
+  let pointStart = 0;
+  let praise = false; // a choice was just made and the next step follows by itself
+  let playing = 0; // number of the running "Choose for me", 0 = none
+  let plays = 0;
   let byKeyboard = false; // arrow keys also "click" radio buttons; only a pointer click moves on by itself
 
   const shade = document.createElement("div");
   shade.className = "tour-shade";
   const ring = document.createElement("div");
   ring.className = "tour-ring";
+  // Pointer (pulsing circle with an arrow) and speech bubble: decoration only, the card says the same in words
+  const pointer = document.createElement("div");
+  pointer.className = "tour-pointer";
+  pointer.innerHTML = '<i class="tour-circle"></i><i class="tour-circle late"></i><svg viewBox="0 0 24 24"><path d="M3 2.5 20 11l-7.2 2.1L9.4 20Z"/></svg>';
+  const bubble = document.createElement("div");
+  bubble.className = "tour-say";
+  [pointer, bubble].forEach((el) => el.setAttribute("aria-hidden", "true"));
   const card = document.createElement("section");
   card.className = "tour-card";
   card.tabIndex = -1;
@@ -166,8 +196,9 @@ export function initTour(app) {
       <button class="btn-ghost" type="button" data-tour-do="auto">Choose for me</button>
       <button class="tour-next" type="button" data-tour-do="next"></button>
     </div>`;
-  [shade, ring, card].forEach((el) => { el.hidden = true; });
-  document.body.append(shade, ring, card);
+  const parts = [shade, ring, card, pointer, bubble];
+  parts.forEach((el) => { el.hidden = true; });
+  document.body.append(...parts);
   const button = (name) => card.querySelector(`[data-tour-do="${name}"]`);
 
   const value = (field) => (typeof field === "function" ? field() : field);
@@ -200,14 +231,59 @@ export function initTour(app) {
     const { offsetWidth: w, offsetHeight: h } = card;
     const clampX = (x) => Math.min(Math.max(8, x), innerWidth - w - 8);
     const clampY = (y) => Math.min(Math.max(8, y), innerHeight - h - 8);
-    let spot;
-    if (!rect) spot = [(innerWidth - w) / 2, steps[index].target ? innerHeight - h - 24 : (innerHeight - h) / 2];
-    else if (rect.right + GAP + w + 8 <= innerWidth) spot = [rect.right + GAP, clampY(rect.top)];
-    else if (rect.left - GAP - w >= 8) spot = [rect.left - GAP - w, clampY(rect.top)];
-    else if (rect.bottom + GAP + h + 8 <= innerHeight) spot = [clampX(rect.left), rect.bottom + GAP];
-    else if (rect.top - GAP - h >= 8) spot = [clampX(rect.left), rect.top - GAP - h];
-    else spot = [clampX((innerWidth - w) / 2), innerHeight - h - 8];
-    card.style.transform = `translate(${Math.round(clampX(spot[0]))}px, ${Math.round(clampY(spot[1]))}px)`;
+    let place;
+    if (!rect) place = [(innerWidth - w) / 2, steps[index].target ? innerHeight - h - 24 : (innerHeight - h) / 2];
+    else if (rect.right + GAP + w + 8 <= innerWidth) place = [rect.right + GAP, clampY(rect.top)];
+    else if (rect.left - GAP - w >= 8) place = [rect.left - GAP - w, clampY(rect.top)];
+    else if (rect.bottom + GAP + h + 8 <= innerHeight) place = [clampX(rect.left), rect.bottom + GAP];
+    else if (rect.top - GAP - h >= 8) place = [clampX(rect.left), rect.top - GAP - h];
+    else place = [clampX((innerWidth - w) / 2), innerHeight - h - 8];
+    card.style.transform = `translate(${Math.round(clampX(place[0]))}px, ${Math.round(clampY(place[1]))}px)`;
+  }
+
+  // What the pointer shows now: one choice after the other, then the offer to choose, or Next when the step is done
+  function currentSpot(step) {
+    if (spot && (playing || praise)) return spot;
+    if (isDone(step) && !step.keepPointing) return { at: '[data-tour-do="next"]', say: step.next ? `${step.next} here` : "Go on here" };
+    const spots = step.point();
+    if (step.auto) spots.push({ at: '[data-tour-do="auto"]', say: "Or should I choose for you?" });
+    const key = `${index}|${spots.map((s) => s.at).join("|")}`;
+    if (key !== pointKey) {
+      pointKey = key;
+      pointStart = performance.now();
+    }
+    // While the user is typing in one of the fields, the pointer waits there
+    const typing = spots.find((s) => document.activeElement && document.activeElement.matches(s.at));
+    return typing || spots[Math.floor((performance.now() - pointStart) / POINT_MS) % spots.length];
+  }
+
+  function drawPointer(step, ringRect) {
+    spot = currentSpot(step);
+    const el = one(spot.at);
+    const box = visibleRect(el, 0);
+    pointer.hidden = !box;
+    bubble.hidden = !box;
+    if (!box) return;
+    const width = box.right - box.left;
+    const height = box.bottom - box.top;
+    // Lower right corner of a button or field, so its text stays readable; on the map right of the middle, beside the card
+    const isMap = spot.at === "#map";
+    const x = isMap ? box.left + width * 0.75 : box.right - Math.min(16, width / 4);
+    const y = isMap ? box.top + height * 0.5 : box.bottom - Math.min(8, height / 4);
+    pointer.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+
+    // Bubble below the pointer and inside the highlighted part; above it if it would cover the card
+    if (bubble.textContent !== spot.say) bubble.textContent = spot.say;
+    const w = bubble.offsetWidth;
+    const h = bubble.offsetHeight;
+    const own = card.getBoundingClientRect();
+    const inRing = ringRect && x >= ringRect.left && x <= ringRect.right && y >= ringRect.top && y <= ringRect.bottom;
+    const left = Math.max(8, Math.min(x - 16, (inRing && !isMap ? ringRect.right : innerWidth - 8) - w));
+    const below = y + 30;
+    const above = (isMap ? y : box.top) - h - 10;
+    const hitsCard = !card.contains(el) && left < own.right && left + w > own.left && below < own.bottom && below + h > own.top;
+    const top = (hitsCard || below + h > innerHeight - 8) && above >= 8 ? above : below;
+    bubble.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   }
 
   // Runs every frame while the guide is open: panels slide, lists grow and the map moves, and the highlight follows
@@ -234,6 +310,7 @@ export function initTour(app) {
       ring.style.height = `${rect.bottom - rect.top}px`;
     }
     placeCard(rect);
+    drawPointer(step, rect);
   }
 
   function renderCard() {
@@ -271,9 +348,23 @@ export function initTour(app) {
     frame = requestAnimationFrame(tick);
   }
 
-  function show(i) {
+  function setPlaying(id) {
+    playing = id;
+    card.classList.toggle("is-playing", id > 0);
+    button("auto").disabled = id > 0;
+    if (!id) pointer.classList.remove("is-pressing");
+  }
+
+  function stopActions() {
     cancelAnimationFrame(frame);
     clearTimeout(timer);
+    setPlaying(0);
+    praise = false;
+    pointKey = "";
+  }
+
+  function show(i) {
+    stopActions();
     index = i;
     shown = "";
     scrolled = false;
@@ -295,40 +386,80 @@ export function initTour(app) {
   }
 
   function close() {
-    cancelAnimationFrame(frame);
-    clearTimeout(timer);
+    stopActions();
     index = -1;
-    [shade, ring, card].forEach((el) => { el.hidden = true; });
+    parts.forEach((el) => { el.hidden = true; });
     byId("tour-start").focus({ preventScroll: true });
   }
 
   function advanceSoon(step) {
     clearTimeout(timer);
+    spot = { at: spot.at, say: "Good choice!" };
+    praise = true;
     timer = setTimeout(() => {
+      praise = false;
       if (steps[index] === step && isDone(step)) move(1);
     }, step.delay || ADVANCE_MS);
+  }
+
+  // "Choose for me": the pointer travels to each input and clicks or types there, so the user sees how it is done.
+  // It stops when the step changes or the user clicks somewhere on the page.
+  async function play(step) {
+    const id = ++plays;
+    setPlaying(id);
+    for (const action of step.auto()) {
+      const el = one(action.at);
+      if (!el) break;
+      if (el.closest(".sidebar-scroll, .results-scroll")) el.scrollIntoView({ block: "nearest" });
+      spot = { at: action.at, say: "I choose this" };
+      await sleep(GLIDE_MS + 150);
+      if (playing !== id) return;
+      pointer.classList.add("is-pressing");
+      if (action.type === undefined) action.run();
+      else {
+        const text = String(action.type);
+        for (let n = 1; n <= text.length; n++) {
+          el.value = text.slice(0, n); // the page only reacts to the event after the last letter
+          await sleep(TYPE_MS);
+          if (playing !== id) {
+            if (el.value === text.slice(0, n)) el.value = ""; // no half-typed example stays behind
+            return;
+          }
+        }
+        el.dispatchEvent(new Event(action.event, { bubbles: true }));
+      }
+      await sleep(350);
+      if (playing !== id) return;
+      pointer.classList.remove("is-pressing");
+    }
+    setPlaying(0);
+    if (!isDone(step)) toast("The guide could not choose here. Please choose yourself.", "info");
+    else if (step.advance) advanceSoon(step);
   }
 
   card.addEventListener("click", (event) => {
     const action = event.target.closest("[data-tour-do]");
     if (!action) return;
-    const step = steps[index];
     if (action.dataset.tourDo === "close") close();
     else if (action.dataset.tourDo === "back") move(-1);
     else if (action.dataset.tourDo === "next") move(1);
-    else {
-      step.auto();
-      if (!isDone(step)) toast("The guide could not choose here. Please choose yourself.", "info");
-      else if (step.advance) advanceSoon(step);
-    }
+    else play(steps[index]);
   });
   document.addEventListener("click", (event) => {
-    // The points field and info buttons inside a site row do not open the site
+    // The points field and info buttons inside a site row do not open the site; clicks made by play() move on there
     const step = steps[index];
-    if (step && step.advance && !byKeyboard && !card.contains(event.target) && event.target.closest(step.advance) &&
-      !event.target.closest("[data-points], [data-info]")) advanceSoon(step);
+    if (!step || !step.advance || byKeyboard || playing || card.contains(event.target)) return;
+    const choice = event.target.closest(step.advance);
+    if (!choice || event.target.closest("[data-points], [data-info]")) return;
+    // Praise the choice where it was made (a radio button is invisible, its text is the next element)
+    const clicked = step.point().find((s) => one(s.at) === choice || one(s.at) === choice.nextElementSibling);
+    if (clicked) spot = clicked;
+    advanceSoon(step);
   }, true); // capture: a click on a site redraws the list, so afterwards the clicked row is no longer in the page
-  document.addEventListener("pointerdown", () => { byKeyboard = false; }, true);
+  document.addEventListener("pointerdown", (event) => {
+    byKeyboard = false;
+    if (playing && !card.contains(event.target)) setPlaying(0); // the user takes over
+  }, true);
   document.addEventListener("keydown", (event) => {
     byKeyboard = true;
     // Escape closes an open info text first (app.js), then the guide

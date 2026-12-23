@@ -6,6 +6,7 @@ import "./js/errorlog.js";
 import { byId, escapeHtml, num, classIndex, storage } from "./js/util.js";
 import { loadJSON, toast } from "./js/status.js";
 import { initTour } from "./js/tour.js";
+import { downloadValuation } from "./js/dcf.js";
 import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM } from "./js/optimizer.js";
 
 const DATA = "../data/processed/app/";
@@ -876,6 +877,8 @@ function pickInfoHtml(pick) {
   return `${nearNote(pick)}
     <div class="points-cue">${pointIcons(pick)}<span><b>${pick.points}</b> charging points now${pick.override ? ' <span class="hint-inline">(your override)</span>' : ""}${plan ? ` <span class="hint-inline">· ${plan}</span>` : ""}
       <button class="info" type="button" data-info="points">i</button></span></div>
+    <p class="dcf-row"><button class="btn-ghost small" type="button" data-dcf="${pick.id}">Download Excel valuation (DCF)</button>
+      <button class="info" type="button" data-info="dcf">i</button></p>
     <dl class="pick-facts">
       <dt>Lifetime profit <button class="info" type="button" data-info="lifetime_profit">i</button></dt><dd><b>${euro(pick.npv)}</b> <span class="hint-inline">over ${pick.years} years, discounted; ${euro(pick.profit)} per year on average</span></dd>
       <dt>Investment <button class="info" type="button" data-info="site_cost">i</button></dt><dd>${euro(pick.investment)}</dd>
@@ -896,6 +899,36 @@ function pickInfoHtml(pick) {
     </dl>
     ${reasons.length ? `<div class="pick-flags"><span class="tag-low">Low confidence</span> ${escapeHtml(reasons.join("; "))} <button class="info" type="button" data-info="confidence">i</button></div>` : ""}`;
 }
+
+// Excel valuation (discounted cash flow) of one site with the current cost settings, demand growth and points
+async function exportValuation(button) {
+  const i = C.byId.get(Number(button.dataset.dcf));
+  const type = TYPES[C.type[i]];
+  const s = settingsFor(type, 0);
+  const pick = candidateEntry(i, type, s);
+  const e = curvesFor(candidateInput(i), s);
+  const served = Array.from({ length: pick.years }, (_, t) => e.curves[t * (e.nTop + 1) + pick.points]);
+  button.disabled = true;
+  try {
+    const name = await downloadValuation({
+      id: pick.id, type, place: gemName(i), kreis: kreisName(i), parking: parkingLabel(pick), lat: C.lat[i], lon: C.lon[i],
+      points: pick.points, served, cost: s.cost, pageNpv: pick.npv, warnings: lowReasons(i), trained: modelMeta.trained,
+    });
+    toast(`Excel file ${name} downloaded. Change the yellow cells on the Inputs sheet.`, "info");
+  } catch (error) {
+    console.error("Excel valuation failed", error);
+    toast(`The Excel file could not be created: ${error.message}.`);
+  } finally {
+    button.disabled = false;
+  }
+}
+// Capture: the map popup keeps its clicks to itself, and a click inside a list row would close the row
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-dcf]");
+  if (!button) return;
+  event.stopPropagation();
+  exportValuation(button);
+}, true);
 
 // Popup: facts on the left, Google Street View on the right (same keyless embed as app/js/streetview.js)
 function popupContent(pick, rank) {

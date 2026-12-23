@@ -910,6 +910,19 @@
   margin-bottom: 2px;
 }
 
+.dcf-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.dcf-row .btn-ghost.small {
+  margin: 0;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
 .sv-links {
   margin-top: 10px;
   display: flex;
@@ -1333,8 +1346,101 @@
   cursor: not-allowed;
 }
 
+/* Guide: moving pointer (pulsing circle, arrow) and its speech bubble */
+.tour-pointer,
+.tour-say {
+  --tour-glide: 650ms; /* GLIDE_MS in js/tour.js */
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none; /* clicks go to the button or field below */
+  transition: transform var(--tour-glide) cubic-bezier(0.45, 0, 0.2, 1);
+}
+
+.tour-pointer {
+  z-index: 2530;
+  width: 0;
+  height: 0;
+}
+
+.tour-circle {
+  position: absolute;
+  top: -22px;
+  left: -22px;
+  width: 44px;
+  height: 44px;
+  border: 3px solid #f59e0b;
+  border-radius: 50%;
+  animation: tour-circle 1.8s ease-out infinite;
+}
+
+.tour-circle.late {
+  animation-delay: 0.9s;
+}
+
+.tour-pointer svg {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  width: 30px;
+  height: 30px;
+  fill: #f59e0b;
+  stroke: #ffffff;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.4));
+  animation: tour-nudge 1.2s ease-in-out infinite;
+}
+
+.tour-pointer.is-pressing svg {
+  animation: none;
+  transform: scale(0.8);
+}
+
+.tour-say {
+  z-index: 2531;
+  max-width: 220px;
+  padding: 6px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #1c1300;
+  background: #fbbf24;
+  border-radius: 12px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3);
+}
+
+@keyframes tour-circle {
+  from {
+    opacity: 1;
+    transform: scale(0.35);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes tour-nudge {
+  50% {
+    transform: translate(5px, 5px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .tour-ring::after {
+  .tour-ring::after,
+  .tour-pointer svg,
+  .tour-circle {
     animation: none;
+  }
+
+  .tour-circle.late {
+    display: none;
+  }
+
+  .tour-pointer,
+  .tour-say {
+    transition: none;
   }
 }
