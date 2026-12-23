@@ -70,7 +70,7 @@ Data source details: `docs/data_*.md` (one file per source) and `docs/data_sourc
 |---|---|---|
 | `model/sites.parquet`, `site_features.parquet` | Training sites: stations within 50 m with at least 14 valid days, split into AC and DC parts, mean occupancy per point, 38 features | `prepare.py` |
 | `model/candidates.parquet`, `candidate_features.parquet` | 115,102 public parking candidates, AC or DC by context rule | `prepare.py` |
-| `model/model_<variant>.joblib`, `model_meta.json` | Final models (main variant: mean of extra trees and gradient boosting, monotone competition constraint, sample weights √valid days), tuned parameters, occupancy percentiles | `analyze.py` |
+| `model/model_<variant>.joblib`, `model_meta.json` | Final models (main variant: extra trees, separate for AC and DC, monotone competition constraint, sample weights √valid days), tuned parameters, occupancy percentiles | `analyze.py` |
 | `model/cv_predictions.parquet`, `newsite.parquet` | Out-of-fold and new-site test predictions | `analyze.py` |
 | `model/validation.json` | Low-confidence distance and diagnostics | `validate.py` |
 | `model/candidate_predictions.parquet`, `cell_predictions.parquet` | Predicted occupancy at 2 points, low-confidence flag | `predict.py` |

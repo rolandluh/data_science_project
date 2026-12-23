@@ -102,7 +102,7 @@ N_REPEATS = 5  # repeated block partitions (decided)
 INNER_FOLDS = 3  # inner tuning folds, also 2 km blocks (assumed; keeps one training run under ~30 min)
 N_TREES = 300  # trees per forest; more trees never hurt, only cost time, so the number is fixed (assumed)
 TUNE_CONFIGS = 12  # settings tried per learner and training part: the whole grid, or a random draw from it (more brought no gain)
-MODEL_GRIDS = {  # settings per learner: rf = random forest, extra = extra trees, hist = histogram gradient boosting
+MODEL_GRIDS = {  # settings per learner: rf = random forest, extra = extra trees, hist = histogram gradient boosting (comparison only)
     "rf": {"max_features": [0.33, 0.6], "min_samples_leaf": [2, 5, 10, 20]},
     "extra": {"max_features": [0.33, 0.6, 1.0], "min_samples_leaf": [2, 5, 10, 20]},
     "hist": {"learning_rate": [0.03, 0.06], "max_iter": [150, 300], "max_leaf_nodes": [8, 16], "min_samples_leaf": [20, 50],
@@ -114,13 +114,13 @@ MONOTONE_COMPETITION = True  # NO EFFECT, documentation only: the constraint is 
 # docs/results/model_comparison.md); the second differs only by the missing competition constraint (competition check,
 # reuses the tuned settings of the first); the third is the model used until 23 Dec 2026, kept for comparison.
 # All are fitted with sample weights sqrt(valid days), decided 9 Dec 2026.
-_EXTRA_HIST = [{"learner": "extra", "per_class": True, "target": "sqrt"}, {"learner": "hist"}]
+_EXTRA_TREES = [{"learner": "extra", "per_class": True, "target": "sqrt"}]  # one model per class, square-root scale
 VARIANTS = {
-    "extra_hist": {"parts": _EXTRA_HIST, "monotone": True},
-    "extra_hist_unconstrained": {"parts": _EXTRA_HIST, "monotone": False},
+    "extra_trees": {"parts": _EXTRA_TREES, "monotone": True},
+    "extra_trees_unconstrained": {"parts": _EXTRA_TREES, "monotone": False},
     "random_forest": {"parts": [{"learner": "rf"}], "monotone": True},
 }
-MAIN_VARIANT = "extra_hist"
+MAIN_VARIANT = "extra_trees"
 # Usage that is not public demand, left out of the training sites. RERUN: python src/run_pipeline.py --rebuild --from prepare
 EXCLUDED_OPERATORS = ["deer GmbH"]  # mixed with car sharing: shared cars stay plugged in between trips (deer-mobility.de, 23 Dec 2026)
 # Since the change-only feed (14 Aug 2026) an idle station writes no rows and its status ends after 72 hours, so quiet days

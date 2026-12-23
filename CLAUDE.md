@@ -30,7 +30,7 @@ Order: extract → prepare → analyze → evaluate → validate → predict →
 - The usage feed covers only part of the stations and favours large networks. State this limit with any result built on it.
 - `app/js/optimizer.js` and `src/optimize.py` implement the same rules; change both together (`tests/test_optimize.py` compares them).
 - `APP_DATA_VERSION` in `src/app_data.py` must match `DATA_VERSION` in `app/app.js`.
-- The new-site test is scored once per final model. Choose models and settings by block cross-validation only.
+- The new-site test is scored once per final model and only runs with `--final-test`. Choose models and settings by block cross-validation only.
 
 ## Git
 

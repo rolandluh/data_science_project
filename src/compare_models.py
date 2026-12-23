@@ -51,7 +51,7 @@ GRIDS = {
 # at nearby training sites as features; operator_level: the operator's own usage level as a feature; operator_offset: the
 # operator's level is taken out of the target and added back, so the learner only explains the location; weight: how
 # valid days count (WEIGHTS); average: plain mean of recipes.
-PAIRS = [("extra_hist", "extra_final"), ("extra_hist", "extra_hist_no_dist"), ("extra_cat", "extra_hist")]  # compared directly
+PAIRS = [("extra_hist", "extra_final"), ("extra_cat", "extra_final"), ("extra_final", "extra_final_no_dist")]  # compared directly
 OLD = {"drop": ["destination_distances"]}  # feature set before the distances were added
 RECIPES = {
     "rf": {"learner": "rf", **OLD},  # the method used so far
@@ -101,18 +101,27 @@ def make_learner(name, params, columns, monotone, threads):
 
 
 # Read by hand from the results; update when RECIPES or the data change
-DECISION = """**Status 23 Dec 2026: provisional.** The usage target was corrected (idle days missing from the change-only feed), so the
-shortlist was fitted again. `params.MAIN_VARIANT` is still `extra_hist`, the choice on the earlier target. Deciding measure:
-rank correlation as new site (operator unknown, age one year), which is how the app uses the model. On it `extra_hist` does not
-beat the simpler `extra_final`; its error is lower. The distance features help for DC and make no difference for AC.
+DECISION = """**Chosen: `extra_final`**, extra trees with separate AC and DC models on the square-root scale (`extra_trees` in
+`src/params.py`). Deciding measure: rank correlation as new site (operator unknown, age one year), which is how the app uses
+the model. Rule set before this run: take the simplest model unless a mean of two models is clearly better in both classes;
+CatBoost would also add a package. Neither mean is clearly better on that measure. What this gives up: both means have a
+slightly lower error, and they rank fast chargers of the same operator better.
+
+Distance features: kept. They help for DC and make no difference for AC.
+
+Level: with a site's own operator and age, `extra_final` predicts 97 % of the observed mean in both classes. "As new site" is
+lower for AC because the sites in this table are older and usage rises with age. No correction is applied.
 
 How to read the tables: 5 repeats. About 45 variants were tried in total, so the lead of the best ones is slightly
-flattering. The screening of the other recipes and of ideas whose code was not kept (traffic, other radii, map coordinates,
-logarithmic target, weighted superlearner, TabPFN version 2) was done on the earlier target and not repeated.
+flattering. The usage target was corrected on 23 Dec 2026 (idle days missing from the change-only feed) and the recipes below
+were fitted again. The screening of the others (XGBoost, LightGBM, ridge, support vector regression, weights, operator level,
+neighbours) and of ideas whose code was not kept (traffic, other radii, map coordinates, logarithmic target, weighted
+superlearner, TabPFN version 2) was done on the earlier target and not repeated; none was clearly better there.
 
 Earlier looks at the reserved sites: a first screening included the sites of the new-site test by mistake; it was discarded,
 but its scores were seen and influenced which recipes were tried. The census and destination features were adopted from a check
-that included an earlier new-site test on sites opened from 2025. The final test is therefore new in time, not a first look."""
+that included an earlier new-site test on sites opened from 2025. The final test is therefore new in time, not a first look.
+Its main results are rank correlation and area under curve; the level between October and December contains a seasonal offset."""
 WEIGHTS = {"sqrt": np.sqrt, "linear": lambda d: d, "saturating": lambda d: d / (d + 30), "none": np.ones_like}
 OPERATOR_PRIOR = 10  # sites of an average operator added to each operator's mean, so small operators stay near 0
 

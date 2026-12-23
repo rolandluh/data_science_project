@@ -2,7 +2,7 @@
 
 Data available for the charging station placement model. All files are in `data/processed/` unless noted otherwise.
 
-The data is on disk, but the features listed here are not built yet.
+This file lists what each data source offers. The features the model uses are built in `src/features.py`; how they were tested is in `docs/results/new_features_check.md`.
 
 ## Existing supply
 
@@ -42,7 +42,7 @@ Places where cars park for a while.
 
 | Data | Usable features |
 |---|---|
-| `poi_osm_bw.geojson` (82,666 POIs) | POI count or distance per cell, by category: supermarket, retail, office, industrial, hospital, university; since 21 Dec 2026 also rail_station, park_ride, leisure, tourism, fuel, food (model: `destinations_extra` feature group) |
+| `poi_osm_bw.geojson` (82,666 POIs) | POI count or distance per cell, by category: supermarket, retail, office, industrial, hospital, university; since 21 Dec 2026 also rail_station, park_ride, leisure, tourism, fuel, food (model: `destinations_extra` and `destination_distances` feature groups) |
 
 Offices and food places are half of all POIs, so weight the categories instead of using a plain count.
 
@@ -87,5 +87,4 @@ Local distribution transformers (Ortsnetzstationen) are mostly mapped as `power=
 
 ## Still missing
 
-- **Costs:** charger and grid connection costs, needed for the budget constraint.
 - **Home-charging proxy:** no direct data yet for the parking-space correction. Zensus building data has not been checked.

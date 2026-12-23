@@ -305,9 +305,9 @@ def test_retrained_model_must_not_rank_worse(tmp_path):
     assert len(bad) == 1 and "AC" in bad[0][1]
     # A renamed main variant is compared with the old one, and never passes silently
     renamed = tmp_path / "renamed"
-    _json(renamed / "metrics.json", {"cv": {c: {"extra_hist": {"spearman": {"mean": 0.30}}} for c in ("AC", "DC")}})
-    assert len(RC.check_retrained(renamed, tmp_path / "old", "extra_hist", 0.05, "monotone_weighted")) == 2
-    assert RC.check_retrained(renamed, tmp_path / "old", "extra_hist", 0.05)[0][0] == RC.WARNING
+    _json(renamed / "metrics.json", {"cv": {c: {"extra_trees": {"spearman": {"mean": 0.30}}} for c in ("AC", "DC")}})
+    assert len(RC.check_retrained(renamed, tmp_path / "old", "extra_trees", 0.05, "monotone_weighted")) == 2
+    assert RC.check_retrained(renamed, tmp_path / "old", "extra_trees", 0.05)[0][0] == RC.WARNING
 
 
 def test_old_model_format_is_not_a_model(tmp_path):
