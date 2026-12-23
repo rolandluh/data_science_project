@@ -2,6 +2,7 @@
 
 Usage: python src/serve.py [port]    ->  http://localhost:8000/app/
 The browser posts errors to /log-error; they are appended to logs/error.log.
+Only this computer can open the pages, and hidden files (.env.local with the database password, .git) are never sent.
 """
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,6 +12,7 @@ from error_log import log_frontend_report
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_BODY = 20_000
+HOST = "127.0.0.1"  # this computer only, not everyone in the same network
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -22,6 +24,13 @@ class Handler(SimpleHTTPRequestHandler):
         # (unchanged files still come from the cache via 304 Not Modified)
         self.send_header("Cache-Control", "no-cache")
         super().end_headers()
+
+    def send_head(self):  # used by GET and HEAD
+        parts = Path(self.translate_path(self.path)).relative_to(self.directory).parts
+        if any(part.startswith(".") or "~" in part for part in parts):  # "~": short Windows names such as ENV~1.LOC
+            self.send_error(404)
+            return None
+        return super().send_head()
 
     def do_POST(self):
         if self.path != "/log-error":
@@ -38,4 +47,4 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
     print(f"Serving {ROOT} at http://localhost:{port}/app/  (errors -> {Path('logs/error.log')})")
-    ThreadingHTTPServer(("", port), Handler).serve_forever()
+    ThreadingHTTPServer((HOST, port), Handler).serve_forever()
