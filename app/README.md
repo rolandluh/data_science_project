@@ -20,6 +20,7 @@ python src/serve.py        # http://localhost:8000/app/   (the data explorer is 
 
 ## What the page does
 
+- **Guide:** an interactive step-by-step introduction (`js/tour.js`). It opens only from the Guide button, never by itself. Each step highlights one part of the page and waits for the user's own choice, or "Choose for me" fills in an example (`EXAMPLE` in `js/tour.js`; budgets from `defaults.json`). It uses the normal inputs, so the results are the real ones.
 - **Inputs:** area (radius around a town or map click, or one or more Landkreise), charger type (AC, DC, both), budget per type. Inputs start empty; the results panel lists what is still missing.
 - **Budget:** simple (euro per type) or detailed (build-type table for AC 11 kW and DC 150 kW: fixed cost per site, grid contribution, free kW, cost per point, running costs, lifetime, discount rate, delivered power, price, energy cost, greenhouse-gas quota; ct and % are converted to the euro per kWh and fractions the optimizer expects). Reset restores `defaults.json`. Each string in `defaults.recheck` is shown as a warning next to the AC energy cost.
 - **Advanced:** demand growth over the lifetime (switch, default on; rate per year, default 5 %, hidden when Kreis factors exist), maximum points, spacing between picks, minimum distance to existing stations of the same type, points override per pick, low-confidence distance, hide low-confidence candidates.
@@ -88,7 +89,7 @@ recheck: [string],  notes: {...}       # money net of VAT; price, energy, quota 
 
 ## Files
 
-`index.html`, `app.js`, `app.css` (additions to `style.css`), `explain.json` (info texts), `js/optimizer.js` (sizing and optimizer, pure functions), `js/util.js`, `js/status.js`, `js/errorlog.js` (helpers; errors are logged to `logs/error.log` by `src/serve.py`).
+`index.html`, `app.js`, `app.css` (additions to `style.css`), `explain.json` (info texts), `js/optimizer.js` (sizing and optimizer, pure functions), `js/tour.js` (guide), `js/util.js`, `js/status.js`, `js/errorlog.js` (helpers; errors are logged to `logs/error.log` by `src/serve.py`).
 
 ## Close to profitable, not proposed
 

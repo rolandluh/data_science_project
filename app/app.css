@@ -1206,3 +1206,135 @@
 .near-marker.is-active {
   outline: 3px solid var(--accent);
 }
+
+/* Guide (js/tour.js): dimmed page with a bright hole, a ring around the current part and the step card */
+.tour-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  background: rgba(15, 23, 42, 0.55);
+  pointer-events: none; /* the page stays usable; the shade only directs attention */
+}
+
+.tour-ring {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2510;
+  border: 3px solid var(--accent);
+  border-radius: var(--radius);
+  pointer-events: none;
+}
+
+.tour-ring::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border: 3px solid var(--accent);
+  border-radius: inherit;
+  animation: tour-pulse 1.6s ease-out infinite;
+}
+
+@keyframes tour-pulse {
+  from {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.04);
+  }
+}
+
+.tour-card {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2520;
+  width: min(340px, calc(100vw - 16px));
+  padding: 12px 16px 16px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-2);
+  transition: transform var(--t) var(--ease);
+}
+
+.tour-card:focus {
+  outline: none;
+}
+
+.tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tour-head .icon-btn {
+  margin-right: -8px;
+}
+
+.tour-card .bar {
+  margin: 0 0 12px;
+}
+
+.tour-card .bar span {
+  background: var(--accent);
+  transition: width var(--t) var(--ease);
+}
+
+.tour-card h2 {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.tour-text {
+  margin-top: 6px;
+  color: var(--text-2);
+}
+
+.tour-state {
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.tour-state.is-done {
+  color: var(--text-2);
+}
+
+.tour-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.tour-next {
+  height: 36px;
+  margin-left: auto;
+  padding: 0 16px;
+  font-weight: 600;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 0;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+
+.tour-next:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.tour-next:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-ring::after {
+    animation: none;
+  }
+}

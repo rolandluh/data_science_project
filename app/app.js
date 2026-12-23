@@ -5,6 +5,7 @@
 import "./js/errorlog.js";
 import { byId, escapeHtml, num, classIndex, storage } from "./js/util.js";
 import { loadJSON, toast } from "./js/status.js";
+import { initTour } from "./js/tour.js";
 import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM } from "./js/optimizer.js";
 
 const DATA = "../data/processed/app/";
@@ -1321,6 +1322,7 @@ async function start() {
     await loadContext();
     applyLayers();
     run();
+    initTour({ state, map, missingInputs, activeTypes, setSidebar, setResults, fitArea, budgets: D.defaults.budget_eur });
   } catch (error) {
     console.error("App failed to start", error);
     fatal(`The data could not be read (${escapeHtml(error.message)}). The files may be outdated or incomplete; regenerate them:`);
