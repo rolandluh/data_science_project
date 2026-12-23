@@ -423,3 +423,175 @@ def test_generic_tables_for_new_files(tmp_path):
     assert tables["app_candidates"].row_count == 100 and tables["model_site_features"].row_count == 7
     assert tables["app_defaults"].columns == ["document"] and tables["app_defaults"].types == ["jsonb"]
     assert {p.name for p in left_out} == {"rf_x.joblib", "202605.parquet"}
+
+
+# ---------------------------------------------------------------------------
+# Rollback, uploads that are not complete, new code, sources that are down
+# ---------------------------------------------------------------------------
+
+
+def _created(release: Path, days_ago: float, **changes) -> None:
+    file = release / "release.json"
+    created = (datetime.now(RF.TIMEZONE) - timedelta(days=days_ago)).isoformat(timespec="seconds")
+    _json(file, {**json.loads(file.read_text(encoding="utf-8")), "created": created, **changes})
+
+
+def test_rollback_is_not_undone_by_the_next_refresh(store, fake_pipeline, monkeypatch):
+    monkeypatch.setattr(RF, "KEEP_RELEASES", 2)
+    good = online_release(store)
+    _created(good, 33)
+    bad = RF.refresh(store, use_db=False)
+    RF.rollback(store, use_db=False)
+
+    in_40_days = datetime.now(RF.TIMEZONE).replace(hour=RF.REFRESH_HOUR, minute=30) + timedelta(days=40)
+    assert RF.is_due(store, in_40_days)[0] is False and not RF.needs_rebuild(store)
+    RF.scheduler_check(store)
+    assert store.current() == good
+    assert json.loads(store.public_status.read_text())["paused"] is True
+
+    store.write_status(paused=False)  # python src/refresh.py resume
+    assert RF.is_due(store, in_40_days)[0] is True
+    new = RF.refresh(store, use_db=False)
+    assert store.complete_releases() == [good, new] and not bad.exists()  # the good release stays for a rollback
+
+
+def test_a_successful_manual_refresh_ends_the_pause(store, fake_pipeline):
+    online_release(store)
+    RF.refresh(store, use_db=False)
+    RF.rollback(store, use_db=False)
+    RF.refresh(store, use_db=False)
+    assert not store.read_status()["paused"]
+
+
+def test_rollback_refuses_a_release_the_page_cannot_read(store, fake_pipeline):
+    old = online_release(store)
+    new = RF.refresh(store, use_db=False)
+    _json(old / "data" / "processed" / "app" / "cells.json", {"meta": {"version": APP_VERSION - 1}, "rows": [[1]]})
+    with pytest.raises(RF.RefreshError, match="does not fit the page"):
+        RF.rollback(store, use_db=False)
+    assert store.current() == new
+
+
+@pytest.mark.parametrize("missing", ["model/model_meta.json", "model/rf_monotone_weighted.joblib", "model/validation.json"])
+def test_import_without_the_complete_model_stops_instead_of_training(store, fake_pipeline, tmp_path, missing):
+    team = tmp_path / "team" / "data"
+    write_all(team / "processed")
+    (team / "processed" / missing).unlink()
+    with pytest.raises(RF.RefreshError, match="trained model is incomplete"):
+        RF.import_release(store, team.parent, use_db=False)
+    assert fake_pipeline["steps"] == [] and store.current() is None
+    RF.import_release(store, team.parent, retrain=True, use_db=False)
+    assert "analyze" in fake_pipeline["steps"]  # only on purpose
+
+
+def test_scheduler_waits_until_the_upload_is_finished(store, fake_pipeline, monkeypatch, tmp_path):
+    team = tmp_path / "team" / "data"
+    write_all(team / "processed")
+    monkeypatch.setattr(RF, "AUTO_IMPORT_DIR", str(team.parent))
+    monkeypatch.setattr(RF, "LOAD_DATABASE", False)
+    state = RF.scheduler_check(store)
+    assert state and store.current() is None
+    (team / "raw").mkdir()
+    (team / "raw" / "vg250.zip").write_bytes(b"still copying")
+    state = RF.scheduler_check(store, state)
+    assert state and store.current() is None
+    assert RF.scheduler_check(store, state) is None and store.current() is not None
+
+
+def test_new_code_rebuilds_the_results_but_keeps_data_and_date(store, fake_pipeline, healthcheck, monkeypatch):
+    monkeypatch.setattr(RF, "LOAD_DATABASE", False)
+    before = online_release(store)
+    _created(before, 10, code=RF.code_fingerprint(), model={"trained": "2026-12-10"})
+    RF.scheduler_check(store)
+    assert store.current() == before and fake_pipeline["steps"] == []  # same code: nothing to do
+
+    monkeypatch.setattr(RF, "code_fingerprint", lambda: "new code")
+    data_date = json.loads((before / "release.json").read_text())["created"]
+    RF.scheduler_check(store)
+    release = store.current()
+    manifest = json.loads((release / "release.json").read_text())
+    assert release != before and manifest["kind"] == "rebuild" and manifest["code"] == "new code"
+    assert manifest["data_created"] == data_date and manifest["model"] == {"trained": "2026-12-10"}
+    assert "app/candidates.json" in fake_pipeline["rebuilt"] and "model/cells.parquet" in fake_pipeline["rebuilt"]
+    assert "ladesaeulen.json" not in fake_pipeline["rebuilt"]  # no new download
+    assert not {"analyze", "evaluate", "validate"} & set(fake_pipeline["steps"])
+    assert healthcheck == []  # no new data, so no signal: a missing monthly refresh would stay hidden
+
+    steps = len(fake_pipeline["steps"])
+    RF.scheduler_check(store)
+    assert len(fake_pipeline["steps"]) == steps
+    due = datetime.fromisoformat(RF.next_refresh(store, datetime.now(RF.TIMEZONE)))
+    assert due <= datetime.fromisoformat(data_date) + timedelta(days=RF.REFRESH_INTERVAL_DAYS + 1)
+
+
+def test_failed_rebuild_is_reported_once_and_repeated_only_with_other_code(store, fake_pipeline, healthcheck, monkeypatch):
+    monkeypatch.setattr(RF, "LOAD_DATABASE", False)
+    before = online_release(store)
+    monkeypatch.setattr(RF, "code_fingerprint", lambda: "broken code")
+    works = RF.run_step
+
+    def failing(step, cwd, env, log):
+        raise RF.RefreshError("step predict failed")
+
+    monkeypatch.setattr(RF, "run_step", failing)
+    with pytest.raises(RF.RefreshError):
+        RF.scheduler_check(store)
+    RF.scheduler_check(store)
+    assert store.current() == before and [path for path, _ in healthcheck] == ["/secret-id/fail"]
+
+    monkeypatch.setattr(RF, "code_fingerprint", lambda: "repaired code")
+    monkeypatch.setattr(RF, "run_step", works)
+    RF.scheduler_check(store)
+    assert store.current() != before and [path for path, _ in healthcheck] == ["/secret-id/fail", "/secret-id"]
+
+
+def test_source_that_is_down_is_not_reported_as_success(store, fake_pipeline, healthcheck, monkeypatch):
+    before = online_release(store)
+    works = RF.run_step
+
+    def parking_down(step, cwd, env, log):
+        if step == "extract":
+            for key in (D.PREVIOUS_ENV, D.UNAVAILABLE_ENV):
+                monkeypatch.setenv(key, env[key])
+            D.keep_previous(Path(cwd) / "data" / "processed" / "parkplaetze_osm_bw.geojson", OSError("down"))
+        return works(step, cwd, env, log)
+
+    monkeypatch.setattr(RF, "run_step", parking_down)
+    release = RF.refresh(store, use_db=False)
+    assert store.current() == release != before  # the rest is new, so it goes online
+    assert store.manifest(release)["unavailable_sources"] == ["OpenStreetMap parking (Overpass)"]
+    assert healthcheck[0][0] == "/secret-id/fail" and "OpenStreetMap parking" in healthcheck[0][1]
+    assert json.loads(store.public_status.read_text())["sources_not_updated"] == ["OpenStreetMap parking (Overpass)"]
+    assert not (release / "unavailable-sources.txt").exists()
+
+
+def test_unreadable_register_page_is_reported(store, fake_pipeline, healthcheck, monkeypatch):
+    online_release(store)
+    monkeypatch.setattr(RF, "discover_register", lambda: (_ for _ in ()).throw(ValueError("page changed")))
+    RF.refresh(store, use_db=False)
+    assert healthcheck[0][0] == "/secret-id/fail" and "charging register" in healthcheck[0][1]
+
+
+def test_full_disk_is_reported(store, fake_pipeline, healthcheck, monkeypatch):
+    online_release(store)
+    monkeypatch.setattr(RF, "MIN_FREE_GB", 1e9)
+    with pytest.raises(RF.RefreshError, match="GB free"):
+        RF.refresh(store, use_db=False)
+    assert [path for path, _ in healthcheck] == ["/secret-id/fail"] and store.read_status()["state"] == "failed"
+
+
+def test_damaged_status_file_does_not_stop_the_scheduler(store, fake_pipeline):
+    release = online_release(store)
+    _created(release, 1, code=RF.code_fingerprint())
+    store.status_file.write_text('{"state": "ok", "last_', encoding="utf-8")
+    RF.scheduler_check(store)
+    assert store.current() == release and json.loads(store.status_file.read_text(encoding="utf-8")) == {}
+
+
+def test_release_killed_before_it_went_online_is_removed(store):
+    before = online_release(store)
+    unfinished = store.releases / "2026-12-14_2202"
+    _json(unfinished / "release.json", {"release": unfinished.name})
+    store.write_status(state="running", release=unfinished.name)
+    RF.recover_interrupted(store)
+    assert store.complete_releases() == [before]

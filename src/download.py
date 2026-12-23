@@ -23,6 +23,8 @@ FINAL_CODES = (400, 401, 403, 404, 405, 406, 410)  # asking again does not help
 
 # The scheduled refresh sets this to data/processed of the release that is online (see keep_previous)
 PREVIOUS_ENV = "PREVIOUS_PROCESSED"
+# ... and this to a file that lists the outputs whose source was down, so the refresh can report them
+UNAVAILABLE_ENV = "UNAVAILABLE_SOURCES_FILE"
 
 REGISTER_PAGE = ("https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/"
                  "DownloadundKontakt.html")
@@ -108,6 +110,9 @@ def keep_previous(out: Path, error: Exception) -> None:
     if not folder or not previous.is_file():
         raise error
     shutil.copy2(previous, out)
+    if record := os.environ.get(UNAVAILABLE_ENV, ""):
+        with open(record, "a", encoding="utf-8") as file:
+            file.write(out.name + "\n")
     print(f"WARNING: {error}. Kept {out.name} of the current release.", flush=True)
 
 

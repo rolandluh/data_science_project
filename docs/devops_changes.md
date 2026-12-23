@@ -37,7 +37,7 @@ Start here when you continue the work. State: 22 December 2026. Goal: online bef
 | 11 | Set up the website check at Better Stack with the address of the website | Arun | A test alert arrives by email |
 | 12 | Enter the signal address of Healthchecks.io on the server, see "How to connect Healthchecks.io". The check there is already set up | Arun | The test signal arrives |
 | 13 | Require passing tests before a merge into `main` | Roland | The setting is active |
-| 14 | Automatic return to the previous version after a faulty deployment | Code | A faulty test version is undone |
+| 14 | Done: automatic return to the previous version after a faulty deployment (branch `feature/reliable-downloads`) | Code | Done; not yet tried on a real server |
 | 15 | Install the security check: `python src/check_secrets.py --install`, after the merge | Marko and Roland | The program says "Installed" |
 | 16 | Switch on "Secret scanning" and "Push protection" in the GitHub settings under security | Roland | Both are active |
 
@@ -96,6 +96,19 @@ Everyone installs it once per computer, in the project folder: `python src/check
 
 All 111 commits of the project were checked on 22 December 2026: nothing was found. The check knows common kinds of
 passwords and keys, but it cannot recognise every possible one.
+
+### Problems found in the review of 23 December 2026
+
+| Problem | Repaired by | Branch |
+|---|---|---|
+| Anyone could fill the disk of the server with error reports | The number of reports and the size of the log are limited | `feature/flask-api` |
+| The local web server sent hidden files, such as the database password, to everyone in the same network | It answers only the own computer and never sends hidden files | `feature/flask-api` |
+| A rollback was undone by the next automatic update, and the good release was deleted | Updates pause after a rollback; a withdrawn release no longer counts | `feature/reliable-downloads` |
+| An upload that was not finished could start the training of another model | The import waits for the upload and refuses an incomplete model | `feature/reliable-downloads` |
+| New costs from `main` reached the website only with the next monthly update | The results are computed again after a code update | `feature/reliable-downloads` |
+| A faulty deployment was reported as a success, and new settings of the web server had no effect | The site is checked, the web server is restarted, and the previous version returns | `feature/reliable-downloads` |
+| An update without new data was reported as a success | Sources that could not be updated are reported as a problem | `feature/reliable-downloads` |
+| A full disk was not reported, and a damaged status file stopped all updates | Both are handled | `feature/reliable-downloads` |
 
 ### What we checked
 
@@ -162,7 +175,9 @@ flowchart LR
 2. **Test.** GitHub builds the program and runs all tests. This part works today.
 3. **Merge.** A teammate approves, and the change goes into `main`.
 4. **Build and start.** The server gets the new code, builds the image and starts it.
-5. **Verify.** If the new version does not answer, the server returns to the previous one. This part is still missing.
+5. **Verify.** If the new version does not work, the server returns to the previous one and GitHub shows a failure.
+6. **Compute again.** If the change affects the results, for example new costs, the server computes them again with the
+   data it has.
 
 The data is stored separately from the program. New code never deletes data.
 
