@@ -184,9 +184,9 @@
     "ref": "optimizer_v1 §4"
   },
   "dcf": {
-    "title": "Excel valuation (discounted cash flow)",
-    "text": "Downloads an Excel file for this site with live formulas: expected revenue, energy and running costs, tax and cash flow for every year, net present value, internal rate of return, payback, break-even price and two sensitivity tables. It starts from the served hours and the cost settings on this page. In the yellow cells you can change the yearly increase of the price and of the costs, inflation, the discount rate, tax and usage. Before tax and without changes it gives the same lifetime profit as the page.",
-    "ref": "app/js/dcf.js; sources on the Notes sheet of the file"
+    "title": "Valuation",
+    "text": "Show valuation opens a window that answers whether the site is worth building: value after tax, payback, yearly return, and revenue and costs for every year. Sliders change the usage, the yearly increase of price and costs, and the return you ask for. Excel downloads the same calculation (discounted cash flow) with live formulas. Before tax and without changes it gives the lifetime profit of this page.",
+    "ref": "app/js/dcf.js, app/js/valuation.js; sources on the Notes sheet of the Excel file"
   },
   "lifetime_profit": {
     "title": "Lifetime profit",

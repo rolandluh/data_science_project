@@ -118,7 +118,7 @@ function buildSteps(app) {
       panel: "map", target: [".pick-popup .leaflet-popup-content-wrapper", ".pick.is-active", ".near-item.is-active"],
       info: "lifetime_profit", results: true, when: () => state.active !== null,
       title: "Look at the site",
-      text: "This shows how many charging points to build and why, the investment, the profit and when it pays back. Street View shows the real place. <b>Download Excel valuation</b> gives you revenue, costs and value for every year.",
+      text: "This shows how many charging points to build and why, the investment, the profit and when it pays back. Street View shows the real place. <b>Show valuation</b> tells you if the site pays off and lets you try other prices and costs.",
       done: () => true,
     },
     {

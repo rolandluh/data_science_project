@@ -340,7 +340,7 @@ function writeWorkbook(ExcelJS, site, fin) {
   put(summary, `C${row + 1}`, "Before tax, in today's money.", { color: COLOR.grey });
   put(summary, `A${row + 2}`, "Difference to the value before tax in this file");
   put(summary, `B${row + 2}`, { formula: `ROUND(${N.npvBefore}-B${row + 1},0)`, result: Math.round(v.npvBefore - site.pageNpv) || 0 }, { format: EURO });
-  put(summary, `C${row + 2}`, "Zero as long as no input is changed. Afterwards it shows the effect of your changes.", { color: COLOR.grey });
+  put(summary, `C${row + 2}`, "Zero with unchanged inputs. Otherwise it shows the effect of your changes.", { color: COLOR.grey });
 
   row += 4;
   heading(summary, row, "Expected revenue, costs and cash flow per year", 5);
@@ -467,8 +467,8 @@ function loadExcelJS() {
 }
 
 // site: { id, type, place, kreis, parking, lat, lon, points, served, cost, pageNpv, warnings, trained }
-export async function downloadValuation(site) {
-  const book = writeWorkbook(await loadExcelJS(), site, FINANCE);
+export async function downloadValuation(site, fin = FINANCE) {
+  const book = writeWorkbook(await loadExcelJS(), site, fin);
   const data = await book.xlsx.writeBuffer();
   const url = URL.createObjectURL(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   const link = document.createElement("a");
