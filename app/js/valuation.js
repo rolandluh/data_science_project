@@ -4,9 +4,11 @@ import { BASE_YEAR } from "./optimizer.js";
 import { FINANCE, downloadValuation, valuation } from "./dcf.js";
 import { escapeHtml, num } from "./util.js";
 
-// [key, label, note, minimum, maximum, step] in percent; "rate" belongs to the cost settings, the others to FINANCE
+// [key, label, note, minimum, maximum, step] in percent; "demand" changes the served hours, "rate" the cost settings, the
+// others FINANCE
 const SLIDERS = [
   ["usage", "Share of predicted usage", "100 % is what the model predicts.", 40, 150, 5],
+  ["demand", "Demand growth per year", "Starts at the average of the page's scenario for this site. Cars that find no free point are not counted.", -5, 20, 0.5],
   ["priceGrowth", "Charging price increase per year", "", -2, 10, 0.5],
   ["energyGrowth", "Energy cost increase per year", "", -2, 10, 0.5],
   ["runningGrowth", "Running cost increase per year", "Maintenance and service.", -2, 10, 0.5],
@@ -25,11 +27,16 @@ const yearName = (t) => String(BASE_YEAR + t);
 export function withChanges(site, changes) {
   const fin = { ...FINANCE };
   const cost = { ...site.cost };
+  let { served, demandText } = site;
   for (const [key, value] of Object.entries(changes)) {
     if (key === "rate") cost.rate = value / 100;
+    else if (key === "demand") {
+      served = site.servedAt(value / 100);
+      demandText = `${num(value, 1)} % per year, chosen in the valuation window`;
+    }
     else fin[key] = value / 100;
   }
-  return { site: { ...site, cost }, fin };
+  return { site: { ...site, cost, served, demandText }, fin };
 }
 
 // Round axis values that include zero
@@ -97,7 +104,7 @@ dialog.setAttribute("aria-labelledby", "val-title");
 let current = null; // { site, changes, result, marked }
 
 const part = (name) => dialog.querySelector(`[data-val="${name}"]`);
-const pageValue = (key) => Math.round((key === "rate" ? current.site.cost.rate : FINANCE[key]) * 1000) / 10;
+const pageValue = (key) => Math.round(({ rate: current.site.cost.rate, demand: current.site.demandGrowth }[key] ?? FINANCE[key]) * 1000) / 10;
 
 function layout(site) {
   const rows = SLIDERS.map(([key, label, note, min, max, step]) => {

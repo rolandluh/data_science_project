@@ -412,7 +412,8 @@ function writeWorkbook(ExcelJS, site, fin) {
   const blocks = [
     ["Method", [
       "Discounted cash flow: expected cash of every year, divided by (1 + discount rate) for each year of waiting, minus the investment.",
-      "The served hours per day come from the page's usage model, the demand growth settings and the number of charging points. Everything after that is calculated in this file.",
+      "The served hours per day come from the page's usage model, the number of charging points and the demand growth. Everything after that is calculated in this file.",
+      `Demand growth used: ${site.demandText || "the page's scenario for this site"}.`,
       `Prices and costs are entered in ${BASE_YEAR} money. The first year of operation (${BASE_YEAR + 1}) already includes one yearly increase.`,
       "Money is without value-added tax. No loan is included: the value is for the whole site, not for an owner with debt.",
       "Tax = corporate income tax with solidarity surcharge + trade tax. In a year with a loss, the tax is positive, because the operator can use the loss against other profits.",

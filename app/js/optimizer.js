@@ -94,6 +94,12 @@ export function servedCurves(D, g, slots, nTop) {
   return S;
 }
 
+// Served point-hours per day in every year for a fixed number of points when demand grows by `rate` per year (valuation window)
+export function servedPerYear(demand, points, years, rate, slots) {
+  const curves = servedCurves(demand, growthPath(years, { on: true, rate, factors: null }, null), slots, points);
+  return Array.from({ length: years }, (_, t) => curves[t * (points + 1) + points]);
+}
+
 // Curves are first computed up to FIRST_TOP points and extended only when needed. Exact, not an approximation: served
 // point-hours are concave in the number of points (Erlang) and costs are linear or convex in it, so lifetime profit and
 // year-5 profit are concave in n. A scan over 2, 4, 6, .. can stop at the first size that is not better, and gives the

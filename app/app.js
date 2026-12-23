@@ -8,7 +8,7 @@ import { loadJSON, toast } from "./js/status.js";
 import { initTour } from "./js/tour.js";
 import { downloadValuation } from "./js/dcf.js";
 import { openValuation } from "./js/valuation.js";
-import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM } from "./js/optimizer.js";
+import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM, servedPerYear } from "./js/optimizer.js";
 
 const DATA = "../data/processed/app/";
 const LOAD_ID = Date.now();
@@ -910,7 +910,10 @@ function valuationSite(id) {
   const pick = candidateEntry(i, type, s);
   const e = curvesFor(candidateInput(i), s);
   const served = Array.from({ length: pick.years }, (_, t) => e.curves[t * (e.nTop + 1) + pick.points]);
+  const years = e.g.length;
   return {
+    demandGrowth: e.g[years - 1] ** (1 / years) - 1, // average per year of the page's demand scenario for this site
+    servedAt: (rate) => servedPerYear(C.demand[i], pick.points, years, rate, s.slots),
     id, type, place: gemName(i), kreis: kreisName(i), parking: parkingLabel(pick), lat: C.lat[i], lon: C.lon[i],
     points: pick.points, served, cost: s.cost, pageNpv: pick.npv, warnings: lowReasons(i), trained: modelMeta.trained,
   };
