@@ -46,6 +46,7 @@ Each `save_*()` function skips if its output file already exists. Delete the out
 | `save_osm_pois()` | `poi_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): supermarket, retail, office, industrial, hospital, university |
 | `save_osm_substations()` | `umspannwerke_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): `power=substation` |
 | `save_osm_power_lines()` | `stromleitungen_osm_bw.geojson` | OpenStreetMap (Geofabrik PBF): `power=line` ways; `max_voltage_kv` parsed from `voltage` |
+| `update_history()` (`src/extract_history.py`, also `extract.download_historic_weeks()`) | `data/raw/historie/*.csv.gz`, `historie_parquet/{YYYYWW}.parquet`, `data/raw/historie/manifest.json` | MobiData BW weekly history files; a week missing from the weekly archive is rebuilt from its 7 daily files. Rerun any time to add new weeks (`--refresh` re-downloads republished weeks). Not part of `main()` (tens of GB) |
 | `save_historic_stations()` | `historie_bw.geojson` | MobiData BW history snapshot |
 | `save_daily_occupancy()` (`src/extract_occupancy.py`) | `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet` | Weekly history parquet: time-weighted occupancy per BW station and day |
 | `save_occupancy_workbook()` (`src/extract_occupancy.py`) | `auslastung_bw.xlsx` | Daily / weekly / weekday / per-station occupancy report |
@@ -69,8 +70,12 @@ Every tunable value lives in `src/params.py`; each block there names the rerun c
 
 ## Historic data notes
 
-- Weekly parquet files in `data/processed/historie_parquet/` (weeks 202605–202640, ~44 GB total)
-- Raw gzip CSVs in `data/raw/historie/` (~33 GB)
+- Weekly parquet files in `data/processed/historie_parquet/`, built by `src/extract_history.py` (weeks 202605 up to the last complete week)
+- Raw gzip CSVs in `data/raw/historie/`; `manifest.json` there lists per week the source (weekly / daily) or why it is missing
+- Week 41 (5–11 Oct 2026) is not in the weekly archive and is rebuilt from daily files. Week 50 (7–13 Dec 2026) has neither weekly nor daily files: a gap (occupancy treats it as no data)
+- Feed outages in autumn 2026: 21–24 Oct, 25–26 Oct, 11–18 Nov, 2–14 Dec. New providers from 18 Nov raise the BW stations per week from ~6,000 to ~8,800 (see `docs/data_mobidata_bw_historic.md`)
+- Occupancy files and hourly profile cover 28 Jan – 20 Dec 2026; the model outputs still rest on 28 Jan – 4 Oct until the pipeline is rerun from `prepare.py`
+- From week 40 the feed writes about four times as many rows per week as in weeks 34–39 (7.4 M vs ~2 M) and covers more BW stations (~6,150 vs ~5,600). Still change-only deltas (median ~6,500 rows per snapshot of ~45,000 stations, some snapshots up to ~30,000), so the delta rules of `extract_occupancy.py` still apply
 - **Switch to change-only deltas: 14 Aug 2026, 17:04** (first snapshot with ~4k instead of ~37k rows; detected in `extract_occupancy.py`). Averages must be time-weighted (status holds until the next row), not row means.
 - **Data drop (first dated week 34, 17 Aug 2026):** Platform-side archiving change — polling interval doubled, snapshots switched to change-only deltas. Not a data loss. See `docs/comparison_report_historic_mobidata.md`. Decision (supervisor): use the data as it is, no special handling.
 - Week 38 is an anomaly (102k stations, 1404 min gap); also used as it is. The 102k rows are static `bnetza_api` register dumps (also once in week 05), dropped for occupancy

@@ -4,7 +4,6 @@ from functools import lru_cache
 from pathlib import Path
 import json
 import os
-import urllib.error
 import urllib.request
 import zipfile
 
@@ -708,24 +707,10 @@ def save_osm_power_lines():
     _save_osm_layer("power_lines", OSM_POWER_LINES_OUT, predicate="intersects")
 
 
-HIST_WEEK_URL = "https://mobidata-bw.de/daten/historisierung/woche/{year}/{week}_89fb3a0b-cc42-48a6-b17a-8f1b46abccf1.csv.gz"
-
-
-def download_historic_weeks(start="2026-02-01", end="2026-10-18"):
-    # Weekly snapshots (ISO weeks) of the charger history; already downloaded weeks are skipped
-    HIST_DIR.mkdir(parents=True, exist_ok=True)
-    days = pd.date_range(start, end).isocalendar()
-    for year, week in sorted(set(zip(days["year"], days["week"]))):
-        name = f"{year}{week:02d}"
-        path = HIST_DIR / f"{name}_ladesaeulen_woche.csv.gz"
-        if path.exists():
-            continue
-        try:
-            urllib.request.urlretrieve(HIST_WEEK_URL.format(year=year, week=name), path.with_suffix(".part"))
-            path.with_suffix(".part").rename(path)
-            print(f"week {name} downloaded")
-        except urllib.error.HTTPError as error:
-            print(f"week {name} skipped: {error}")
+def download_historic_weeks(start=None, end=None):
+    # Weekly charger history: download, fill gaps from daily files, convert to Parquet (src/extract_history.py)
+    from extract_history import FIRST_DAY, update_history
+    update_history(pd.Timestamp(start).date() if start else FIRST_DAY, pd.Timestamp(end).date() if end else None)
 
 
 def main():

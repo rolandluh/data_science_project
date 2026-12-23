@@ -239,10 +239,9 @@ def save_daily_occupancy(weeks=None, out=OCC_DAILY_OUT):
         if final:
             open_from = None
         else:
-            open_from = min(
-                pd.to_datetime(carry_rows["ts"], utc=True).dt.tz_convert(TZ).dt.date.min(),
-                local_day.max(),
-            )
+            open_from = local_day.max()
+            if len(carry_rows):  # empty when a feed outage ended every status before the end of the file (week 46)
+                open_from = min(open_from, pd.to_datetime(carry_rows["ts"], utc=True).dt.tz_convert(TZ).dt.date.min())
         done = hourly if final else hourly[local_day < open_from]
         carry_hours = None if final else hourly[local_day >= open_from]
         days.append(_daily(done))
