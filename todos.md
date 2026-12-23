@@ -29,11 +29,11 @@
 
 ## P1: model and validation (`src/analyze.py`, `src/evaluate.py`, `src/validate.py`)
 
-- [x] RF regressor with nested block-CV tuning (pin the scikit-learn version); final model refit on all sites.
+- [x] Demand model (random forest, since 23 Dec 2026 extra trees) with nested block-CV tuning (pin the scikit-learn version); final model refit on all sites.
 - [x] Baselines: random, supply gap, kNN.
 - [x] Metrics per AC and DC: Spearman, top-20% AUC, lift@k, decile plot. (By operator group and size class: not in the report.)
 - [x] Combined new-site test, scored once.
-- [x] Error-vs-distance plot, which sets the "Low confidence" threshold. (Threshold done: 3 km; operator-type flag not done.) Also flag candidates near operator types absent from the feed.
+- [x] Error-vs-distance plot, which sets the "Low confidence" threshold. (Threshold done: 10 km since 23 Dec 2026, was 3 km; operator-type flag not done.) Also flag candidates near operator types absent from the feed.
 - [ ] Feed-vs-register diagnostic as an automated report: redo with full-year coordinates (weekly parquet files), per Kreis; check rural coverage and what the ≥ 14-day filter drops.
 - [ ] Sensitivity checks: block size. (Growth off / 10 % per year: done in `docs/results/economic_sensitivity.md`; target levels removed with the Erlang sizing.)
 - [ ] Settle the open items in §10: ramp-up filter, batch sites, 923 unmatched stations. Tie-breaker thresholds: opt. §10. (√days weights: decided yes, 9 Dec 2026.)
@@ -57,6 +57,7 @@
 
 - [x] Single entry point (`src/run_pipeline.py`) (Retraining cadence not decided.) with error handling and output plausibility checks; decide the retraining cadence (§11).
 - [ ] Host the app on bwCloud.
+- [ ] Rebuild `docs/deployment_workflow.pdf` with `python docs/make_deployment_pdf.py` (needs the package reportlab; the PDF still says "random forest").
 - [x] README with run order and architecture.
 - [ ] Move final decisions into `docs/analysis_plan.md` (still a skeleton); update the stale `docs/project_outline.md` and the summary at the top of `Analysis Q&A.md`.
 - [ ] 3-minute video, 3-sentence summary, final presentation.

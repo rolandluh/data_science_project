@@ -150,7 +150,7 @@ def refresh_flow():
         ("Delete outputs of changing sources", "register, parking, OpenStreetMap layers, old predictions", BLUE_BG, NAVY),
         ("extract.py: download and rebuild", "only the deleted layers; static inputs from static-raw", BLUE_BG, NAVY),
         ("prepare.py: candidates and 500 m cells", "features from the new data; training table kept", BLUE_BG, NAVY),
-        ("predict.py: score with the TRAINED model", "random forest and training data unchanged (fingerprints)", GREEN_BG, GREEN),
+        ("predict.py: score with the TRAINED model", "demand model and training data unchanged (fingerprints)", GREEN_BG, GREEN),
         ("optimize.py + app_data.py", "sizing, picks, browser files for the page", BLUE_BG, NAVY),
         ("release_checks.py: 8 checks", "files, versions, row counts, BW, predictions, model", AMBER_BG, colors.HexColor("#B26A00")),
         ("Database: load into ev_staging, swap", "old tables replaced in one transaction", BLUE_BG, NAVY),
@@ -270,7 +270,7 @@ def build():
         "is set.",
         "<b>Refreshes the data on its own about every two months</b> (61 days, at night): newest charging register, "
         "parking and OpenStreetMap data are downloaded; candidates and 500 m cells are rebuilt and scored again.",
-        "<b>Keeps the trained model</b>: the random forest and its training data (occupancy from the ~44 GB history) "
+        "<b>Keeps the trained model</b>: the demand model and its training data (occupancy from the ~44 GB history) "
         "are carried over byte for byte and used to score the new data. Retraining happens only on purpose, and a "
         "retrained model goes online only if it is not worse.",
         "<b>Checks every new release</b> (8 checks) before anything changes. A failed refresh changes nothing: the "
