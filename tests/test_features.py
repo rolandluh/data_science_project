@@ -30,6 +30,15 @@ def test_monotone_vector_only_on_competition_features():
     assert all(v in (-1, 0, 1) for v in cst)
 
 
+def test_optional_groups_only_add_columns():
+    base = F.feature_columns([])
+    every = F.feature_columns(list(F.EXTRA_GROUP_COLUMNS))
+    assert [c for c in every if c in base] == base
+    assert set(every) - set(base) == {c for cols in F.EXTRA_GROUP_COLUMNS.values() for c in cols}
+    with pytest.raises(ValueError):
+        F.feature_columns(["no_such_group"])
+
+
 @pytest.fixture(scope="module")
 def ctx():
     return F.load_context()

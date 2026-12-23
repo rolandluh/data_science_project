@@ -72,7 +72,7 @@ def write_file(processed: Path, name: str, rows: int = 100, occ: float = 0.2) ->
 
 
 ALL_FILES = sorted(set(RC.APP_FILES + RC.LAYER_FILES + RC.TRAINING_FILES + RC.MODEL_FILES + list(RF.REFRESHED_OUTPUTS)
-                       + RF.RESCORED + ["model/rf_monotone_weighted.joblib"]))
+                       + RF.RESCORED + ["model/model_monotone_weighted.joblib"]))
 
 
 def write_all(processed: Path, only_missing: bool = False, **options) -> list[str]:
@@ -282,7 +282,7 @@ def test_checks_find_problems(tmp_path):
     _json(new / "ladesaeulen.json", {"columns": ["Breitengrad", "Längengrad"], "rows": [[52.5, 13.4]] * 100})
     write_file(new, "model/candidate_predictions.parquet", occ=1.7)
     write_file(new, "poi_osm_bw.geojson", rows=50)
-    (new / "model" / "rf_monotone_weighted.joblib").write_bytes(b"another forest")
+    (new / "model" / "model_monotone_weighted.joblib").write_bytes(b"another forest")
 
     assert "app/cells.json" in RC.check_app_version(new, Path("app/app.js"))[0][1]
     assert "outside Baden-Württemberg" in RC.check_register_in_bw(new)[0][1]
@@ -290,7 +290,7 @@ def test_checks_find_problems(tmp_path):
     drop = RC.check_row_counts(new, old, ["poi_osm_bw.geojson", "kreise_bw.geojson"], 0.2)
     assert len(drop) == 1 and "poi_osm_bw.geojson" in drop[0][1] and drop[0][0] == RC.ERROR
     changed = RC.check_unchanged(new, old, RC.model_files(new), "the trained model")
-    assert "rf_monotone_weighted.joblib" in changed[0][1]
+    assert "model_monotone_weighted.joblib" in changed[0][1]
 
 
 def test_retrained_model_must_not_rank_worse(tmp_path):
@@ -303,6 +303,19 @@ def test_retrained_model_must_not_rank_worse(tmp_path):
     assert RC.check_retrained(tmp_path / "ok", tmp_path / "old", "monotone_weighted", 0.05) == []
     bad = RC.check_retrained(tmp_path / "bad", tmp_path / "old", "monotone_weighted", 0.05)
     assert len(bad) == 1 and "AC" in bad[0][1]
+    # A renamed main variant is compared with the old one, and never passes silently
+    renamed = tmp_path / "renamed"
+    _json(renamed / "metrics.json", {"cv": {c: {"extra_hist": {"spearman": {"mean": 0.30}}} for c in ("AC", "DC")}})
+    assert len(RC.check_retrained(renamed, tmp_path / "old", "extra_hist", 0.05, "monotone_weighted")) == 2
+    assert RC.check_retrained(renamed, tmp_path / "old", "extra_hist", 0.05)[0][0] == RC.WARNING
+
+
+def test_old_model_format_is_not_a_model(tmp_path):
+    write_file(tmp_path, "model/model_meta.json")
+    write_file(tmp_path, "model/rf_monotone_weighted.joblib")
+    assert not RF.has_model(tmp_path)
+    write_file(tmp_path, "model/model_monotone_weighted.joblib")
+    assert RF.has_model(tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -314,7 +327,7 @@ def test_generic_tables_for_new_files(tmp_path):
     write_file(tmp_path, "app/candidates.json")
     _json(tmp_path / "app" / "defaults.json", {"meta": {"version": 4}, "budget": 1})
     write_file(tmp_path, "model/site_features.parquet", rows=7)
-    (tmp_path / "model" / "rf_x.joblib").write_bytes(b"binary")
+    (tmp_path / "model" / "model_x.joblib").write_bytes(b"binary")
     write_file(tmp_path, "historie_parquet/202605.parquet")
 
     extra, left_out = LD.generic_sources(tmp_path, [])
@@ -322,4 +335,4 @@ def test_generic_tables_for_new_files(tmp_path):
     assert set(tables) == {"app_candidates", "app_defaults", "model_site_features"}
     assert tables["app_candidates"].row_count == 100 and tables["model_site_features"].row_count == 7
     assert tables["app_defaults"].columns == ["document"] and tables["app_defaults"].types == ["jsonb"]
-    assert {p.name for p in left_out} == {"rf_x.joblib", "202605.parquet"}
+    assert {p.name for p in left_out} == {"model_x.joblib", "202605.parquet"}

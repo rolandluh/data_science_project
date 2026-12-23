@@ -105,7 +105,9 @@ def fetch_week(year, week, monday, manifest, refresh=False):
     if info:
         path = RAW_DIR / f"{name}_ladesaeulen_woche.csv.gz"
         changed = _download(WEEK_URL.format(year=year, name=name), path, info, entry, refresh)
-        new = {"source": "weekly", "files": [path.name], "remote_bytes": info[0], "remote_modified": info[1]}
+        # Keep the date of the copy on disk: a newer remote date is what --refresh looks for
+        modified = info[1] if changed else entry.get("remote_modified", info[1])
+        new = {"source": "weekly", "files": [path.name], "remote_bytes": info[0], "remote_modified": modified}
         if changed or entry.get("files") != new["files"]:
             print(f"week {name}: weekly file {'downloaded' if changed else 'present'} ({info[0] / 1e6:,.0f} MB)")
             entry = {"changed": True}
@@ -119,16 +121,19 @@ def fetch_week(year, week, monday, manifest, refresh=False):
             manifest[name] = {"source": "missing", "missing_days": missing,
                               "checked": datetime.now().astimezone().isoformat(timespec="seconds")}
             return manifest[name]
-        files, changed = [], False
+        files, changed, dates = [], False, dict(entry.get("file_dates", {}))
         for d, i in zip(days, infos):
             path = RAW_DIR / f"{d:%Y%m%d}_ladesaeulen.csv.gz"
-            changed |= _download(DAY_URL.format(year=d.year, name=d.strftime("%Y%m%d")), path, i, {}, refresh)
+            new_file = _download(DAY_URL.format(year=d.year, name=d.strftime("%Y%m%d")), path, i,
+                                 {"remote_modified": dates.get(path.name)}, refresh)
+            dates[path.name] = i[1] if new_file else dates.get(path.name, i[1])
+            changed |= new_file
             files.append(path.name)
         if changed or entry.get("files") != files:
             print(f"week {name}: rebuilt from 7 daily files")
             entry = {"changed": True}
         entry.update({"source": "daily", "files": files, "remote_bytes": sum(i[0] for i in infos),
-                      "remote_modified": max(i[1] for i in infos)})
+                      "remote_modified": max(dates[f] for f in files), "file_dates": {f: dates[f] for f in files}})
     manifest[name] = entry
     return entry
 

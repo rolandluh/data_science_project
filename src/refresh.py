@@ -54,6 +54,7 @@ from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import error_log
+import params as P
 import release_checks as RC
 
 # ---------------------------------------------------------------------------
@@ -105,7 +106,13 @@ REGISTER_OUTPUTS = ("ladesaeulen.json", "nachfrage_luecke_500m_bw.json")
 # Raw files downloaded again every time (never kept in static-raw)
 DOWNLOADED_RAW = ("Ladesaeulenregister_*.csv", "parkplaetze_bw_wfs.csv", "baden-wuerttemberg-latest.osm.pbf")
 # Large downloads that never change (2020 boundaries, Zensus 2022): kept in static-raw after the first download
-CACHED_DOWNLOADS = ("vg250.zip", "zensus2022_bevoelkerung_gitter.zip", "zensus2022_wohnungen_gebaeudetyp.zip")
+CACHED_DOWNLOADS = ("vg250.zip", "zensus2022_bevoelkerung_gitter.zip", "zensus2022_wohnungen_gebaeudetyp.zip",
+                    # census attribute grids (extract.CENSUS_ATTRIBUTES)
+                    *(f"zensus2022_{name}.zip" for name in (
+                        "Durchschnittsalter_in_Gitterzellen", "Anteil_ab_65-jaehrige_in_Gitterzellen",
+                        "Anteil_unter_18-jaehrige_in_Gitterzellen", "Durchschnittliche_Haushaltsgroesse_in_Gitterzellen",
+                        "Durchschnittliche_Wohnflaeche_je_Bewohner_in_Gitterzellen",
+                        "Zensus2022_Durchschn_Nettokaltmiete")))
 NOT_IMPORTED = ("historie", "historie_parquet", "quick")  # weekly history (tens of GB) and quick test models
 # Model outputs rebuilt with the new data; everything else in model/ is the trained model (RC.model_files)
 RESCORED = ["model/candidates.parquet", "model/candidate_features.parquet", "model/cells.parquet",
@@ -358,8 +365,14 @@ def delete(processed: Path, names, log: Log, why: str) -> None:
 def model_variant(processed: Path) -> str:
     meta = processed / "model" / "model_meta.json"
     if meta.is_file():
-        return json.loads(meta.read_text(encoding="utf-8")).get("main_variant", "monotone_weighted")
-    return "monotone_weighted"
+        return json.loads(meta.read_text(encoding="utf-8")).get("main_variant", P.MAIN_VARIANT)
+    return P.MAIN_VARIANT
+
+
+def has_model(processed: Path) -> bool:
+    """True if the main model can be loaded; models saved before 23 Dec 2026 (rf_*.joblib) cannot."""
+    return (processed / "model" / "model_meta.json").is_file() and \
+        (processed / "model" / f"model_{model_variant(processed)}.joblib").is_file()
 
 
 def file_inventory(processed: Path) -> dict:
@@ -389,7 +402,8 @@ def checks(release: Path, previous: Path | None, mode: str) -> list[tuple[str, s
     found += RC.check_unchanged(processed, prev_processed, RC.TRAINING_FILES, "training data")
     if mode == "retrain":
         found += RC.check_retrained(release / "docs" / "results", previous / "docs" / "results" if previous else None,
-                                    model_variant(processed), RETRAIN_MAX_SPEARMAN_DROP)
+                                    model_variant(processed), RETRAIN_MAX_SPEARMAN_DROP,
+                                    model_variant(prev_processed) if prev_processed else None)
     else:
         found += RC.check_unchanged(processed, prev_processed, RC.model_files(processed), "the trained model")
     return found
@@ -499,6 +513,9 @@ def refresh(store: Store, retrain: bool = RETRAIN_MODEL, use_db: bool = True) ->
     if previous is None:
         raise RefreshError("nothing is online yet; import the team's data first: python src/refresh.py import <folder>")
     mode = "retrain" if retrain else "refresh"
+    if not retrain and not has_model(previous / "data" / "processed"):
+        raise RefreshError(f"release {previous.name} has no model this version can load (rf_*.joblib is the old format); "
+                           "import the team's current data folder, or run python src/refresh.py run --retrain")
 
     def body(partial: Path, release_id: str, now: datetime, log: Log) -> Path:
         processed = partial / "data" / "processed"
@@ -530,7 +547,7 @@ def refresh(store: Store, retrain: bool = RETRAIN_MODEL, use_db: bool = True) ->
         delete(processed, to_delete, log, "new downloads")
         delete(processed, RESCORED + ["app/*.json"], log, "scored again with the new data")
         if retrain:
-            delete(processed, RC.model_files(processed), log, "retraining")
+            delete(processed, RC.model_files(processed) + ["model/rf_*.joblib"], log, "retraining")
         raw = processed.parent / "raw"
         raw.mkdir(parents=True)
         for entry in sorted(store.static_raw.iterdir()) if store.static_raw.is_dir() else []:
@@ -585,11 +602,10 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
             raise RefreshError(f"the training data is incomplete: {', '.join(missing_training)} missing. These are built "
                                f"from the weekly history on a team computer (src/extract_occupancy.py, "
                                f"src/extract_profile.py); copy them into {data / 'processed'} and import again")
-        if retrain:
-            delete(processed, RC.model_files(processed), log, "retraining")
-        has_model = (processed / "model" / "model_meta.json").is_file() and \
-            list((processed / "model").glob("rf_*.joblib"))
-        log("Trained model found: kept, candidates and cells are scored with it" if has_model else
+        keep_model = not retrain and has_model(processed)
+        if not keep_model:  # also what was made with an old model, or the steps would skip it
+            delete(processed, RC.model_files(processed) + ["model/rf_*.joblib"] + RESCORED + ["app/*.json"], log, "training")
+        log("Trained model found: kept, candidates and cells are scored with it" if keep_model else
             "No trained model in the folder: it is trained now (~20-60 min)")
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
         register = {}
@@ -607,14 +623,14 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
         for entry in sorted(store.static_raw.iterdir()):
             link_or_copy(entry, raw / entry.name)
 
-        steps = SCORE_STEPS[:2] + (TRAIN_STEPS if not has_model else []) + SCORE_STEPS[2:]
+        steps = SCORE_STEPS[:2] + (TRAIN_STEPS if not keep_model else []) + SCORE_STEPS[2:]
         timings = {step: run_step(step, partial, env, log) for step in steps}
         meta = json.loads((processed / "model" / "model_meta.json").read_text(encoding="utf-8"))
         manifest = {
             "release": release_id, "created": now.isoformat(timespec="seconds"), "kind": "import",
             "based_on": previous.name if previous else None, "imported_from": str(folder), "register": register,
             "steps_minutes": timings,
-            "model": {"trained": meta.get("generated"), "variant": meta.get("main_variant"), "retrained_now": not has_model},
+            "model": {"trained": meta.get("generated"), "variant": meta.get("main_variant"), "retrained_now": not keep_model},
             "versions": package_versions(), "files": file_inventory(processed),
             "frozen_sha256": {name: RC.sha256(processed / name)
                               for name in RC.TRAINING_FILES + RC.model_files(processed) if (processed / name).is_file()},

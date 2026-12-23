@@ -2,12 +2,12 @@
 
 Usage: python src/validate.py [--dir data/processed/model/quick] [--skip-register] [--skip-importance]
 
-Needs the output of python src/analyze.py (cv_predictions.parquet, rf_*.joblib, newsite_tuning.json in --dir; default
+Needs the output of python src/analyze.py (cv_predictions.parquet, model_*.joblib, and for part 4 newsite_tuning.json, in --dir; default
 data/processed/model/). Sites, features and candidates are always read from data/processed/model/.
 
 1. Error vs distance to the nearest training site: sets the low-confidence distance (v1 §7).
 2. Feed vs register: how far the occupancy feed (about a third of all stations) differs from the register (coverage bias).
-3. Competition check: partial dependence of the monotone and the unconstrained forest (v2 §4, §8).
+3. Competition check: partial dependence of the monotone and the unconstrained model (v2 §4, §8).
 4. Grouped permutation importance on the new-site test (out of sample).
 5. Erlang calibration (optimizer_v1 §4): at large existing sites, the measured virtual k-point curves (served hours when
    at most k points may be busy, src/extract_profile.py) against the Erlang loss model with the class profile.
@@ -47,8 +47,9 @@ PD_GRID_Q = (0.05, 0.95)
 SMD_FLAG = 0.2  # |standardized mean difference| above this is flagged
 N_SHUFFLES = 5  # permutations per group
 IMPORTANCE_GROUPS = {  # group name -> column names or prefixes ending in "*"
-    "residents and demographics": ["residents_1km", "evs_1km", "house_share_1km", "income_1km", "ev_share_5km"],
-    "destinations": ["poi_*"],
+    "residents and demographics": ["residents_1km", "evs_1km", "house_share_1km", "income_1km", "ev_share_5km",
+                                   *[f"{c}_1km" for c in P.CENSUS_COLUMNS]],
+    "destinations": ["poi_*", *[f"dist_{c}_m" for c in P.DISTANCE_POI_CATEGORIES]],
     "roads": ["dist_motorway_point_m", "dist_motorway_m", "dist_major_road_m", "major_road_len_1km_m"],
     "competition": ["points_*", "kw_1km", "dist_station_m", "dist_dc_station_m"],
     "grid": ["dist_substation_m", "substations_5km", "dist_local_substation_m", "dist_hv_line_m"],
@@ -274,15 +275,15 @@ def partial_dependence(model, X, feature, grid):
 def constraint_pair():
     """Main variant and the variant that differs from it only by the missing monotone constraint (params.VARIANTS)."""
     main = P.VARIANTS[P.MAIN_VARIANT]
-    other = [v for v, s in P.VARIANTS.items() if not s["monotone"] and s["weighted"] == main["weighted"]]
+    other = [v for v, s in P.VARIANTS.items() if not s["monotone"] and s["parts"] == main["parts"]]
     if not main["monotone"] or not other:
         raise ValueError("params.VARIANTS needs a monotone main variant and an unconstrained variant with the same "
-                         "weighting for the competition check")
+                         "parts for the competition check")
     return {"monotone": P.MAIN_VARIANT, "unconstrained": other[0]}
 
 
 def competition_check(sites, X, dir_, plot_dir):
-    models = {role: joblib.load(F._require(dir_ / f"rf_{v}.joblib")) for role, v in constraint_pair().items()}
+    models = {role: joblib.load(F._require(dir_ / f"model_{v}.joblib")) for role, v in constraint_pair().items()}
     curves, rises = {}, {}
     for cls in ("AC", "DC"):
         idx = np.flatnonzero((sites["cls"] == cls).to_numpy())
@@ -325,7 +326,7 @@ def grouped_importance(sites, X, dir_, plot_dir):
     Xtr = X[train].assign(age_days=sites.loc[train, "age_days_pre"].to_numpy())
     Xte = X[test].assign(age_days=sites.loc[test, "age_days_post"].to_numpy()).reset_index(drop=True)
     ytr, yte = sites.loc[train, "occupancy_pre"].to_numpy(), sites.loc[test, "occupancy_post"].to_numpy()
-    model = analyze.fit_variant(P.MAIN_VARIANT, tuning["best"], Xtr, ytr, sites.loc[train, "days_pre"].to_numpy())
+    model = analyze.fit_variant(P.MAIN_VARIANT, tuning["best"][P.MAIN_VARIANT], Xtr, ytr, sites.loc[train, "days_pre"].to_numpy())
     base = model.predict(Xte)
     base_mae, base_rho = float(np.abs(base - yte).mean()), _spearman(base, yte)
     rng = np.random.default_rng(P.SEED)
@@ -415,7 +416,7 @@ def write_report(path, ev, reg, comp, imp):
 
     L += ["## 4. Grouped permutation importance (new-site test)", ""]
     if imp is None:
-        L += ["Skipped (--skip-importance).", ""]
+        L += ["Not computed: --skip-importance, or the new-site test it uses has not been run.", ""]
     else:
         L += [f"The new-site model ({imp['n_train']} training and {imp['n_test']} test site parts) is scored once; "
               f"all columns of a group are shuffled together over the test sites ({N_SHUFFLES} shuffles, mean). "
@@ -512,7 +513,9 @@ def main():
     print("3/4 Competition partial dependence")
     comp = competition_check(sites, X, dir_, res_dir)
     imp = None
-    if not args.skip_importance:
+    if not (dir_ / "newsite_tuning.json").exists():
+        print("4/4 Permutation importance skipped: it uses the new-site test, which has not been run")
+    elif not args.skip_importance:
         print("4/4 Permutation importance")
         imp = grouped_importance(sites, X, dir_, res_dir)
 

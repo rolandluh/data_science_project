@@ -52,10 +52,14 @@ META = ["name", "operator_name", "city", "postal_code", "max_electric_power"]
 READ_COLUMNS = ["id", "source", "datastore_updated_at", "geometry", *COUNTS, *META]
 
 
-def _bw_flags(ids, geometries, bw):
+def _lat_lon(geometries):
     # Geometry is WKT; the axis order differs between sources, so take latitude as the larger number in Germany
     xy = geometries.str.extract(r"POINT \(([-\d.]+) ([-\d.]+)\)").astype(float)
-    lat, lon = xy.max(axis=1), xy.min(axis=1)
+    return xy.max(axis=1), xy.min(axis=1)
+
+
+def _bw_flags(ids, geometries, bw):
+    lat, lon = _lat_lon(geometries)
     points = gpd.GeoDataFrame({"id": ids.values}, geometry=gpd.points_from_xy(lon, lat), crs="EPSG:4326")
     inside = gpd.sjoin(points, bw, predicate="within")["id"]
     return dict.fromkeys(ids, False) | dict.fromkeys(inside, True)
@@ -225,9 +229,9 @@ def save_daily_occupancy(weeks=None, out=OCC_DAILY_OUT):
     states = gpd.read_file(STATES_OUT)
     bw = states[states["AGS"] == "08"][["geometry"]].to_crs("EPSG:4326")
 
-    in_bw, meta = {}, {}
+    in_bw, meta, coords = {}, {}, {}
     carry_hours, days = None, []
-    intervals = iter_status_intervals(weeks, bw, in_bw, meta)
+    intervals = iter_status_intervals(weeks, bw, in_bw, meta, coords)
     for i, (path, rows, start, end, carry, feed, delta_from) in enumerate(intervals):
         final = i == len(weeks) - 1
         carry_rows = rows[carry]
@@ -259,6 +263,7 @@ def save_daily_occupancy(weeks=None, out=OCC_DAILY_OUT):
     daily.to_parquet(out, index=False)
 
     stations = pd.DataFrame.from_dict(meta, orient="index").rename_axis("id").reset_index()
+    stations["lat"], stations["lon"] = _lat_lon(stations["id"].map(coords))  # last position seen in the feed
     switch = pd.Timestamp(delta_from, unit="s", tz="UTC").tz_convert(TZ) if delta_from != NO_END else None
     stations.attrs["delta_from"] = str(switch)
     stations.to_parquet(OCC_STATIONS_OUT, index=False)

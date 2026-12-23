@@ -144,16 +144,17 @@ def _fmt(v):
 # Loading
 # ---------------------------------------------------------------------------
 def load_inputs(model_dir):
-    """sites (with baseline_supply_gap), cv predictions, new-site table. Fails with an actionable message."""
+    """sites (with baseline_supply_gap), cv predictions, new-site table (None before the final test). Fails with an actionable message."""
     need = [P.MODEL_DIR / "sites.parquet", P.MODEL_DIR / "site_features.parquet",
-            model_dir / "cv_predictions.parquet", model_dir / "newsite.parquet"]
+            model_dir / "cv_predictions.parquet"]
     missing = [str(p) for p in need if not p.exists()]
     if missing:
         raise FileNotFoundError(f"Missing: {', '.join(missing)}. Run python src/prepare.py and python src/analyze.py first.")
     sites = pd.read_parquet(need[0], columns=["site_id", "cls", "x", "y", "occupancy"])
     gap = pd.read_parquet(need[1], columns=["site_id", "baseline_supply_gap"])
     sites = sites.merge(gap, on="site_id", how="left")
-    cv, new = pd.read_parquet(need[2]), pd.read_parquet(need[3])
+    newsite = model_dir / "newsite.parquet"  # exists only after python src/analyze.py --final-test
+    cv, new = pd.read_parquet(need[2]), pd.read_parquet(newsite) if newsite.exists() else None
     unknown = set(cv["site_id"]) - set(sites["site_id"])
     if unknown:
         raise ValueError(f"{len(unknown)} site ids in cv_predictions.parquet are not in sites.parquet; rerun analyze.py")
@@ -281,8 +282,10 @@ def variant_paragraph(cv_summary, ns_table, variants):
     """Sentences comparing main vs unconstrained vs weighted on Spearman and AUC, generated from the numbers."""
     others = [v for v in variants if v != P.MAIN_VARIANT]
     parts = []
-    for label, get in [("Cross-validation", lambda c, v, m: cv_summary[c][v][m]["mean"]),
-                       ("New-site test", lambda c, v, m: ns_table[c][v][m])]:
+    tests = [("Cross-validation", lambda c, v, m: cv_summary[c][v][m]["mean"])]
+    if ns_table:
+        tests.append(("New-site test", lambda c, v, m: ns_table[c][v][m]))
+    for label, get in tests:
         for c in CLASSES:
             for o in others:
                 bits = []
@@ -300,7 +303,7 @@ def variant_paragraph(cv_summary, ns_table, variants):
 def write_report(out_dir, model_dir, cv_summary, ns_table, counts, flags, variants, n_repeats):
     order = variants + BASELINES
     md = ["# Model evaluation", "",
-          f"Compares the random forest variants with three baselines (random scores, supply gap, mean of the "
+          f"Compares the model variants with three baselines (random scores, supply gap, mean of the "
           f"{P.KNN_K} nearest training sites of the same class), separately for alternating current (AC) and "
           f"direct current (DC) sites. Model directory: `{model_dir}`. Top share = {P.TOP_SHARE:.0%} of observed "
           "occupancy; precision and lift at k use the k highest-scored sites; MAE and RMSE only for models that "
@@ -310,7 +313,9 @@ def write_report(out_dir, model_dir, cv_summary, ns_table, counts, flags, varian
     for c in CLASSES:
         md += [f"### {c} (n = {counts['cv'][c]})", "", _table_md(cv_summary[c], order, True), ""]
     md += ["## New-site + later-months test", ""]
-    for c in CLASSES:
+    if not ns_table:
+        md += ["Not run yet (`python src/analyze.py --final-test`, once, for the final model).", ""]
+    for c in CLASSES if ns_table else []:
         n = counts["newsite"][c]
         md += [f"### {c} (training sites = {n['train']}, test sites = {n['test']})", "",
                _table_md(ns_table[c], order, False), ""]
@@ -414,7 +419,7 @@ def main():
 
     sites, cv, new, variants = load_inputs(model_dir)
     cv_summary, frame0, cv_counts, n_repeats = evaluate_cv(sites, cv, variants)
-    ns_table, test, ns_counts = evaluate_newsite(sites, new, variants)
+    ns_table, test, ns_counts = evaluate_newsite(sites, new, variants) if new is not None else ({}, None, {})
 
     cv_main = {c: {m: {k: v["mean"] for k, v in d.items()} for m, d in cv_summary[c].items()} for c in CLASSES}
     flags = rule_e(cv_main, "Cross-validation") + rule_e(ns_table, "New-site test")
@@ -431,19 +436,24 @@ def main():
     for c in CLASSES:
         g = frame0[frame0["cls"] == c]
         decile_plot(g[P.MAIN_VARIANT], g["observed"], f"Cross-validation, {c} (repeat 0)", out_dir / f"decile_cv_{c}.png")
-        g = test[test["cls"] == c]
-        decile_plot(g[P.MAIN_VARIANT], g["y"], f"New-site test, {c}", out_dir / f"decile_newsite_{c}.png")
+        if test is not None:
+            g = test[test["cls"] == c]
+            decile_plot(g[P.MAIN_VARIANT], g["y"], f"New-site test, {c}", out_dir / f"decile_newsite_{c}.png")
 
-    bt = backtest(test, XP.load_profile())
-    write_backtest(out_dir / "backtest.md", bt)
-    (out_dir / "backtest.json").write_text(json.dumps(bt, indent=1), encoding="utf-8")
+    bt = {}
+    if test is None:
+        print("New-site test not run yet: no test table and no backtest (backtest.md, if present, is from an earlier model)")
+    else:
+        bt = backtest(test, XP.load_profile())
+        write_backtest(out_dir / "backtest.md", bt)
+        (out_dir / "backtest.json").write_text(json.dumps(bt, indent=1), encoding="utf-8")
     for c, r in bt.items():
         m, rnd = r["rows"]["model (pick rule)"], next(v for k, v in r["rows"].items() if k.startswith("random"))
         print(f"  backtest {c}: model picks {m['mean_occupancy']:.1%} occupancy vs random {rnd['mean_occupancy']:.1%}")
 
     print(f"Evaluation written to {out_dir} (variants: {', '.join(variants)}; {n_repeats} repeat(s))")
     for c in CLASSES:
-        for label, tab in [("cv", cv_main[c]), ("newsite", ns_table[c])]:
+        for label, tab in [("cv", cv_main[c])] + ([("newsite", ns_table[c])] if ns_table else []):
             print(f"  {c} {label:7s} " + "  ".join(
                 f"{m}: rho={_fmt(tab[m]['spearman'])} auc={_fmt(tab[m]['auc_top20'])}" for m in [P.MAIN_VARIANT, "knn", "supply_gap"]))
 

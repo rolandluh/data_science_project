@@ -100,7 +100,7 @@ The status intervals are split at hour boundaries and summed per station and hou
 
 Out-of-order, inoperative and unknown points are not counted as available.
 
-Result: 11,496 BW stations, 1,256,415 station-days (917,280 valid), 28 Jan – 20 Dec 2026. Weekly occupancy 10–17%, with no jump at the switch (10.3% in week 33, 10.9% in week 34). The station-days up to 4 Oct 2026 are identical to the earlier run on weeks 05–40 (8,189 stations, 866,235 station-days, 611,016 valid). The model outputs still rest on that earlier run until the pipeline is rerun from `prepare.py`.
+Result: 11,496 BW stations, 1,256,415 station-days (917,280 valid), 28 Jan – 20 Dec 2026. Weekly occupancy 10–17%, with no jump at the switch (10.3% in week 33, 10.9% in week 34). The station-days up to 4 Oct 2026 are identical to the earlier run on weeks 05–40 (8,189 stations, 866,235 station-days, 611,016 valid).
 
 Outputs:
 

@@ -181,20 +181,15 @@ def save_overused(out=OUT / "overused.json"):
     stats = stats[(stats["days"] >= P.MIN_VALID_DAYS) & (stats["cap"] > 0)]
     stats["occ"] = stats["cph"] / stats["cap"]
     stats.index = stats.index.astype(str)
-    info = pd.read_parquet(F._require(P.PROCESSED / "auslastung_stationen_bw.parquet"))
-    info["id"] = info["id"].astype(str)
-    info = info.set_index("id")
+    info = F.load_feed_stations()
     stats["cls"] = np.where(pd.to_numeric(info["max_electric_power"], errors="coerce").reindex(stats.index) / 1000 >= P.DC_KW, "DC", "AC")
-    feed = gpd.read_file(F._require(P.PROCESSED / "historie_bw.geojson"), columns=["id", "geometry"])
-    feed["id"] = feed["id"].astype(str)
-    feed = feed.drop_duplicates("id").set_index("id")
-    stats = stats.join(pd.DataFrame({"lat": feed.geometry.y, "lon": feed.geometry.x}), how="inner")
+    stats = stats.join(info[["lat", "lon"]].dropna(), how="inner")
     targets = {c: round(float(stats.loc[stats["cls"] == c, "full_share"].quantile(OVERUSED_PERCENTILE)), 4) for c in ("AC", "DC")}
     rows = [[sid, round(r.lat, 5), round(r.lon, 5), r.cls, round(float(r.full_share), 4), round(float(r.occ), 4), int(r.days),
              int(r.full_share > targets[r.cls]), text(info.at[sid, "name"]) if sid in info.index else "",
              text(info.at[sid, "operator_name"]) if sid in info.index else ""]
             for sid, r in stats.iterrows()]
-    write_json(out, {"meta": meta("auslastung_taeglich_bw.parquet, historie_bw.geojson", min_valid_days=P.MIN_VALID_DAYS,
+    write_json(out, {"meta": meta("auslastung_taeglich_bw.parquet, auslastung_stationen_bw.parquet", min_valid_days=P.MIN_VALID_DAYS,
                                   full_hour_threshold=FULL_HOUR, targets=targets, target_percentile=OVERUSED_PERCENTILE),
                      "columns": ["id", "lat", "lon", "type", "full_share", "occ", "days", "overused", "name", "operator"],
                      "rows": rows})
