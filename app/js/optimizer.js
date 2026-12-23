@@ -255,6 +255,7 @@ export function optimize(cands, s) {
   scored.sort((a, b) => b.ratio - a.ratio || a.cand.id - b.cand.id);
   let cheapest = Infinity;
   for (const x of scored) cheapest = Math.min(cheapest, x.best.investment);
+  result.cheapest = cheapest; // for the message when the budget is too small
   const cellM = Math.max(s.spacing, 1);
   const grid = new Map();
   const key = (gx, gy) => `${gx},${gy}`;

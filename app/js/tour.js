@@ -462,8 +462,8 @@ export function initTour(app) {
   }, true);
   document.addEventListener("keydown", (event) => {
     byKeyboard = true;
-    // Escape closes an open info text first (app.js), then the guide
-    if (event.key === "Escape" && index >= 0 && byId("popover").hidden) {
+    // Escape closes an open info text (app.js) or the valuation window first, then the guide
+    if (event.key === "Escape" && index >= 0 && byId("popover").hidden && !document.querySelector("dialog[open]")) {
       event.stopPropagation();
       close();
     }

@@ -90,7 +90,7 @@
   },
   "budget_summary": {
     "title": "Budget summary",
-    "text": "Per type: the budget, how much the picks use, the number of picks, their total lifetime profit and average profit per year, and how many candidates in the area are profitable at all. A remainder is normal: the next-best site no longer fits, and the optimizer then tries cheaper sites further down the ranking. If no candidate is profitable, the cost settings (price, energy cost, investment) leave no room for a site in this area.",
+    "text": "Per type: the budget, how much the picks use, the number of picks, their total lifetime profit and average profit per year, and how many candidates in the area are profitable at all. A remainder is normal: the other profitable sites are too close to a recommended one (minimum spacing under Advanced) or cost more than what is left. If no candidate is profitable, the cost settings (price, energy cost, investment) leave no room for a site in this area.",
     "ref": "optimizer_v1 §5-§6"
   },
   "picks": {
