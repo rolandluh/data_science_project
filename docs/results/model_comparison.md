@@ -21,7 +21,8 @@ superlearner, TabPFN version 2) was done on the earlier target and not repeated;
 
 Earlier looks at the reserved sites: a first screening included the sites of the new-site test by mistake; it was discarded,
 but its scores were seen and influenced which recipes were tried. The census and destination features were adopted from a check
-that included an earlier new-site test on sites opened from 2025. The final test is therefore new in time, not a first look.
+that included an earlier new-site test on sites opened from 2025. The final test (run once on 23 Dec 2026, results in
+`metrics.md`) is therefore new in time, not a first look.
 Its main results are rank correlation and area under curve; the level between October and December contains a seasonal offset.
 
 ## Direct comparisons

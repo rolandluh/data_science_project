@@ -30,6 +30,7 @@ from joblib import Parallel, delayed
 import features as F
 import params as P
 from demand_model import COLUMNS, assign_folds, fit_variant, spatial_blocks, tune_variant
+from predict import marginal_prediction
 
 
 def load_training():
@@ -106,6 +107,11 @@ def new_site_test(sites, X, out_dir):
     for v in P.VARIANTS:
         model = fit_variant(v, best[v], Xtr, ytr, days)
         frame[f"pred_{v}"] = np.r_[np.full(train.sum(), np.nan), model.predict(Xte)]
+        if v == P.MAIN_VARIANT:  # as the app scores candidates: operator unknown, fixed age (src/predict.py)
+            app, mix, is_dc = np.zeros(len(Xte)), operator_mix(sites[train]), Xte["is_dc"].to_numpy() == 1
+            for cls, rows in (("AC", ~is_dc), ("DC", is_dc)):
+                app[rows] = marginal_prediction(model, Xte[rows].assign(age_days=P.CANDIDATE_AGE_DAYS), cls, mix)
+            frame["pred_app"] = np.r_[np.full(train.sum(), np.nan), app]
     out_dir.mkdir(parents=True, exist_ok=True)
     frame.to_parquet(out, index=False)
     (out_dir / "newsite_tuning.json").write_text(json.dumps({"best": best}, indent=1), encoding="utf-8")

@@ -1,75 +1,87 @@
 {
  "AC": {
-  "test_sites": 283,
-  "k": 57,
+  "test_sites": 353,
+  "k": 71,
   "spacing_m": 500,
   "rows": {
    "model (pick rule)": {
-    "picks": 57,
-    "mean_occupancy": 0.15756790028827367,
-    "mean_lifetime_profit": 328.1028380301197,
-    "share_profitable": 0.49122807017543857
+    "picks": 71,
+    "mean_occupancy": 0.1866393406670274,
+    "mean_lifetime_profit": 3218.2227954940254,
+    "share_profitable": 0.5774647887323944
+   },
+   "model as in the app": {
+    "picks": 71,
+    "mean_occupancy": 0.19069593004283153,
+    "mean_lifetime_profit": 3610.6214587736704,
+    "share_profitable": 0.5352112676056338
    },
    "nearest neighbours": {
-    "picks": 57,
-    "mean_occupancy": 0.14496681357894445,
-    "mean_lifetime_profit": -809.1681660589296,
-    "share_profitable": 0.38596491228070173
+    "picks": 71,
+    "mean_occupancy": 0.18701916896178744,
+    "mean_lifetime_profit": 3134.193618629356,
+    "share_profitable": 0.5211267605633803
    },
    "supply gap": {
-    "picks": 57,
-    "mean_occupancy": 0.145639326263102,
-    "mean_lifetime_profit": -773.80189269374,
-    "share_profitable": 0.42105263157894735
+    "picks": 71,
+    "mean_occupancy": 0.16564018771144787,
+    "mean_lifetime_profit": 1280.1709545210044,
+    "share_profitable": 0.4507042253521127
    },
    "random (mean of 100)": {
-    "picks": 57.0,
-    "mean_occupancy": 0.1110174986242261,
-    "mean_lifetime_profit": -4087.1972114070977,
-    "share_profitable": 0.2505263157894737
+    "picks": 71.0,
+    "mean_occupancy": 0.12588159656377354,
+    "mean_lifetime_profit": -2657.116409225647,
+    "share_profitable": 0.3073239436619718
    },
    "all test sites": {
-    "picks": 283,
-    "mean_occupancy": 0.10927978857112336,
-    "mean_lifetime_profit": -4258.598483695649,
-    "share_profitable": 0.24381625441696114
+    "picks": 353,
+    "mean_occupancy": 0.12496536313738943,
+    "mean_lifetime_profit": -2753.368862982965,
+    "share_profitable": 0.3031161473087819
    }
   }
  },
  "DC": {
-  "test_sites": 323,
-  "k": 65,
+  "test_sites": 343,
+  "k": 69,
   "spacing_m": 3000,
   "rows": {
    "model (pick rule)": {
-    "picks": 65,
-    "mean_occupancy": 0.13590323004512553,
-    "mean_lifetime_profit": 244974.50654104957,
-    "share_profitable": 0.9076923076923077
+    "picks": 69,
+    "mean_occupancy": 0.21998135038772254,
+    "mean_lifetime_profit": 521251.7680443128,
+    "share_profitable": 0.9855072463768116
+   },
+   "model as in the app": {
+    "picks": 69,
+    "mean_occupancy": 0.17761665918019792,
+    "mean_lifetime_profit": 380248.9181550248,
+    "share_profitable": 0.9420289855072463
    },
    "nearest neighbours": {
-    "picks": 65,
-    "mean_occupancy": 0.09581898623205519,
-    "mean_lifetime_profit": 128704.44991158937,
-    "share_profitable": 0.676923076923077
+    "picks": 69,
+    "mean_occupancy": 0.15269455531213855,
+    "mean_lifetime_profit": 308379.1790071339,
+    "share_profitable": 0.8840579710144928
    },
    "supply gap": {
-    "picks": 65,
-    "mean_occupancy": 0.09211892849175732,
-    "mean_lifetime_profit": 115947.5906393197,
-    "share_profitable": 0.6923076923076923
+    "picks": 69,
+    "mean_occupancy": 0.14157313650966805,
+    "mean_lifetime_profit": 268084.9099132444,
+    "share_profitable": 0.927536231884058
    },
    "random (mean of 100)": {
-    "picks": 65.0,
-    "mean_occupancy": 0.10051892295492937,
-    "mean_lifetime_profit": 142279.64781083696,
-    "share_profitable": 0.729076923076923
+    "picks": 69.0,
+    "mean_occupancy": 0.14150380447808758,
+    "mean_lifetime_profit": 270706.1731452316,
+    "share_profitable": 0.8721739130434781
    },
    "all test sites": {
-    "picks": 323,
-    "mean_occupancy": 0.10151828889871782,
-    "mean_lifetime_profit": 145669.27367874098,
-    "share_profitable": 0.7244582043343654
+    "picks": 343,
+    "mean_occupancy": 0.1437552447288866,
+    "mean_lifetime_profit": 279078.0125379648,
+    "share_profitable": 0.8746355685131195
    }
   }
  }

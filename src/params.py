@@ -138,6 +138,7 @@ NEW_SITE_TEST_OPENED_FROM = "2025-01-01"
 # Evaluation (src/evaluate.py). RERUN: python src/run_pipeline.py --only evaluate   (~1 min; reports only, the page is unchanged)
 TOP_SHARE = 0.20  # "top" sites for the AUC metric (v1 §8, decided)
 TOP_K = [50, 100]  # lift and precision at k per class (assumed)
+BOOTSTRAP_DRAWS = 1000  # resamples for the 95 % ranges of the new-site test (src/evaluate.py); RERUN: --only evaluate
 KNN_K = 5  # kNN baseline (v1 §8, decided)
 HOME_CHARGING_RATE = 0.9  # NO EFFECT here: the supply-gap baseline uses nachfrage_luecke_500m_bw.json, whose rate is set in src/extract.py (v1 §8)
 

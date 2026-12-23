@@ -12,7 +12,7 @@
 ## P1: data before modelling
 
 - [x] Rerun `save_demand_gap_grid()`: `Wohnungen_nach_Gebaeudetyp_Groesse.zip` and `nachfrage_luecke_500m_bw.json` are missing on this machine (the supply-gap baseline needs them).
-- [ ] Download the Zensus 2022 grids: average age, ownership rate, household size, share 65+ and under 18, living space per person (optional: net rent). Check the resolution per file.
+- [x] Download the Zensus 2022 grids (without ownership rate): average age, household size, share 65+ and under 18, living space per person (optional: net rent). Check the resolution per file.
 - [ ] OSM re-extracts from the local PBF: rail stations and P+R (`park_ride=yes`); leisure and tourism POIs; local roads (secondary, tertiary, residential); fuel stations, fast food and restaurants along roads (DC context; not in the v1 feature list yet). Confirm discounters are tagged `shop=supermarket` with a brand.
 - [x] Cost list with sources → v2 §9 cost table, `src/params.py`. (the budgets depend on it): hardware and installation per AC point (11 / 22 kW) and DC point (50 / 150 kW / HPC), grid connection, civil works, annual O&M, subsidies. One parameter file, each value marked sourced or assumed. (opt. §5 holds the older 8 Dec table; the code uses the 9 Dec v2 §9 values. Still weak: CPO roaming fees.)
 - [x] Hourly demand profile per class (AC / DC, weekday / weekend) from the weekly parquet files; same pass: virtual k-point curves at large sites for the Erlang calibration (opt. §4). → `src/extract_profile.py` (10 Dec 2026).
@@ -25,13 +25,13 @@
 - [x] Site target table: mean occupancy, saturation share, valid days, station age.
 - [x] Operator groups (6, by the data rule in §4).
 - [x] One feature function for sites, candidates and 500 m cells, with a unit test for train / score consistency.
-- [x] Split config: 2 km blocks (re-checked by distance matching), new-site test (1 Jul cut), 5 repeats.
+- [x] Split config: 2 km blocks (re-checked by distance matching), new-site test (cut 5 Oct 2026, was 1 Jul), 5 repeats.
 
 ## P1: model and validation (`src/analyze.py`, `src/evaluate.py`, `src/validate.py`)
 
 - [x] RF regressor with nested block-CV tuning (pin the scikit-learn version); final model refit on all sites.
 - [x] Baselines: random, supply gap, kNN.
-- [x] Metrics per AC and DC: Spearman, top-20% AUC, lift@k, decile plot. (By operator group and size class: not done.)
+- [x] Metrics per AC and DC: Spearman, top-20% AUC, lift@k, decile plot. (By operator group and size class: not in the report.)
 - [x] Combined new-site test, scored once.
 - [x] Error-vs-distance plot, which sets the "Low confidence" threshold. (Threshold done: 3 km; operator-type flag not done.) Also flag candidates near operator types absent from the feed.
 - [ ] Feed-vs-register diagnostic as an automated report: redo with full-year coordinates (weekly parquet files), per Kreis; check rural coverage and what the ≥ 14-day filter drops.

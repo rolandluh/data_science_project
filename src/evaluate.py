@@ -234,6 +234,31 @@ def evaluate_newsite(sites, new, variants):
     return table, test, counts
 
 
+def newsite_ranges(test, draws=P.BOOTSTRAP_DRAWS):
+    """Main scores of the new-site test with 95 % ranges: 2 km blocks of test sites are drawn again with replacement.
+
+    Returns {cls: {ranking: {metric: (value, low, high)}}}; "gain" = rank correlation of the model minus that of the ranking."""
+    names = {P.MAIN_VARIANT: P.MAIN_VARIANT, "as in the app": "pred_app", "random_forest": "random_forest",
+             "nearest neighbours": "knn", "supply gap": "supply_gap"}
+    names = {n: c for n, c in names.items() if c in test}
+    rng, out = np.random.default_rng(P.SEED), {}
+    for cls in CLASSES:
+        g = test[test["cls"] == cls].reset_index(drop=True)
+        rows = list(g.groupby([g["x"] // P.BLOCK_M, g["y_coord"] // P.BLOCK_M]).indices.values())
+
+        def score(i):
+            y = g["y"].to_numpy()[i]
+            rho = {n: spearmanr(g[c].to_numpy()[i], y).statistic for n, c in names.items()}
+            return {n: {"spearman": rho[n], "auc_top20": roc_auc_score(top_labels(y), g[c].to_numpy()[i]),
+                        "gain": rho[P.MAIN_VARIANT] - rho[n]} for n, c in names.items()}
+
+        full = score(np.arange(len(g)))
+        runs = [score(np.concatenate([rows[j] for j in rng.integers(len(rows), size=len(rows))])) for _ in range(draws)]
+        out[cls] = {n: {m: (float(full[n][m]), *(float(q) for q in np.percentile([r[n][m] for r in runs], [2.5, 97.5])))
+                        for m in full[n]} for n in names}
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Outputs
 # ---------------------------------------------------------------------------
@@ -300,7 +325,7 @@ def variant_paragraph(cv_summary, ns_table, variants):
     return " ".join(parts)
 
 
-def write_report(out_dir, model_dir, cv_summary, ns_table, counts, flags, variants, n_repeats):
+def write_report(out_dir, model_dir, cv_summary, ns_table, counts, flags, variants, n_repeats, ranges):
     order = variants + BASELINES
     md = ["# Model evaluation", "",
           f"Compares the model variants with three baselines (random scores, supply gap, mean of the "
@@ -315,6 +340,16 @@ def write_report(out_dir, model_dir, cv_summary, ns_table, counts, flags, varian
     md += ["## New-site + later-months test", ""]
     if not ns_table:
         md += ["Not run yet (`python src/analyze.py --final-test`, once, for the final model).", ""]
+    if ranges:
+        md += ["Main results with 95 % ranges (2 km blocks of test sites drawn again with replacement, "
+               f"{P.BOOTSTRAP_DRAWS:,} times). \"As in the app\" = the same model with the operator unknown and the age fixed, as "
+               "the app scores candidates. Lead = rank correlation of the main variant minus that of the row.", "",
+               "| Class | Ranking | Rank correlation (Spearman) | Area under curve, top 20 % | Lead of the main variant |", "|---|---|---|---|---|"]
+        for c in CLASSES:
+            for name, r in ranges[c].items():
+                cells = [f"{r[m][0]:.3f} ({r[m][1]:.3f} to {r[m][2]:.3f})" for m in ("spearman", "auc_top20", "gain")]
+                md.append(f"| {c} | {name} | {cells[0]} | {cells[1]} | {'–' if name == P.MAIN_VARIANT else cells[2]} |")
+        md.append("")
     for c in CLASSES if ns_table else []:
         n = counts["newsite"][c]
         md += [f"### {c} (training sites = {n['train']}, test sites = {n['test']})", "",
@@ -374,7 +409,9 @@ def backtest(test, profile, draws=P.BACKTEST_DRAWS, share=P.TOP_SHARE):
                     "share_profitable": float((observed_npv[picks] > 0).mean())}
 
         rows = {}
-        for name, col in (("model (pick rule)", P.MAIN_VARIANT), ("nearest neighbours", "knn")):
+        for name, col in (("model (pick rule)", P.MAIN_VARIANT), ("model as in the app", "pred_app"), ("nearest neighbours", "knn")):
+            if col not in g:
+                continue
             npv, inv = lifetime_profit(g[col], cls, profile)
             order = np.lexsort((np.arange(len(g)), -(npv / inv)))
             rows[name] = outcome(spaced_picks(order, xy, spacing, k))
@@ -393,7 +430,7 @@ def write_backtest(path, bt):
              "Sites of the new-site test (opened late, never seen by the model) are picked by each ranking until "
              f"{P.TOP_SHARE:.0%} of the class's test sites are picked, keeping the class's spacing between picks. The model "
              "and nearest neighbours rank by lifetime profit ÷ investment of their predicted occupancy (the optimizer's "
-             "rule with the default costs and growth, no budget); the supply gap ranks by its score; random is the mean "
+             "rule with the default costs and growth, no budget); \"as in the app\" = operator unknown, fixed age; the supply gap ranks by its score; random is the mean "
              "of many random orders. Outcomes use what the picked sites really did: their observed occupancy, and the "
              "lifetime profit the same sizing gives for that observed occupancy.", "",
              "Limits: the test sites are places operators already chose, so the backtest checks the ranking among "
@@ -426,12 +463,13 @@ def main():
     for f in flags:
         print("WARNING: " + f)
 
+    ranges = newsite_ranges(test) if test is not None else {}
     result = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"), "model_dir": str(model_dir),
-              "cv": cv_summary, "newsite": ns_table,
+              "cv": cv_summary, "newsite": ns_table, "newsite_ranges": ranges,
               "n": {"cv": cv_counts, "cv_repeats": n_repeats, "newsite": ns_counts}, "flags": flags}
     (out_dir / "metrics.json").write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
     write_report(out_dir, model_dir, cv_summary, ns_table, {"cv": cv_counts, "newsite": ns_counts}, flags,
-                 variants, n_repeats)
+                 variants, n_repeats, ranges)
 
     for c in CLASSES:
         g = frame0[frame0["cls"] == c]

@@ -1,56 +1,71 @@
 # Model evaluation
 
-Compares the random forest variants with three baselines (random scores, supply gap, mean of the 5 nearest training sites of the same class), separately for alternating current (AC) and direct current (DC) sites. Model directory: `data\processed\model`. Top share = 20% of observed occupancy; precision and lift at k use the k highest-scored sites; MAE and RMSE only for models that predict magnitudes.
+Compares the model variants with three baselines (random scores, supply gap, mean of the 5 nearest training sites of the same class), separately for alternating current (AC) and direct current (DC) sites. Model directory: `data\processed\model`. Top share = 20% of observed occupancy; precision and lift at k use the k highest-scored sites; MAE and RMSE only for models that predict magnitudes.
 
 ## Spatial block cross-validation
 
 Mean ± standard deviation over 5 repeat(s); each repeat pools all out-of-fold predictions.
 
-### AC (n = 3483)
+### AC (n = 4027)
 
 | Model | Spearman | AUC top 20 % | precision@50 | lift@50 | precision@100 | lift@100 | MAE | RMSE |
 |---|---|---|---|---|---|---|---|---|
-| monotone_weighted | 0.472 ± 0.003 | 0.754 ± 0.003 | 0.904 ± 0.026 | 3.054 ± 0.088 | 0.876 ± 0.011 | 2.787 ± 0.016 | 0.076 ± 0.000 | 0.107 ± 0.000 |
-| unconstrained_weighted | 0.474 ± 0.004 | 0.757 ± 0.002 | 0.904 ± 0.017 | 3.058 ± 0.095 | 0.868 ± 0.015 | 2.785 ± 0.028 | 0.076 ± 0.000 | 0.107 ± 0.000 |
-| monotone | 0.471 ± 0.004 | 0.752 ± 0.003 | 0.912 ± 0.027 | 3.079 ± 0.093 | 0.876 ± 0.009 | 2.787 ± 0.022 | 0.076 ± 0.000 | 0.107 ± 0.000 |
-| random | 0.007 ± 0.019 | 0.506 ± 0.008 | 0.192 ± 0.050 | 0.927 ± 0.110 | 0.200 ± 0.029 | 1.009 ± 0.070 | n/a | n/a |
-| supply_gap | 0.173 ± 0.000 | 0.558 ± 0.000 | 0.240 ± 0.000 | 1.155 ± 0.000 | 0.230 ± 0.000 | 1.156 ± 0.000 | n/a | n/a |
-| knn | 0.291 ± 0.005 | 0.681 ± 0.003 | 0.772 ± 0.018 | 2.598 ± 0.072 | 0.708 ± 0.013 | 2.407 ± 0.047 | 0.087 ± 0.000 | 0.120 ± 0.000 |
+| extra_trees | 0.523 ± 0.004 | 0.773 ± 0.002 | 0.936 ± 0.017 | 3.259 ± 0.073 | 0.916 ± 0.013 | 3.025 ± 0.044 | 0.073 ± 0.000 | 0.103 ± 0.000 |
+| extra_trees_unconstrained | 0.521 ± 0.003 | 0.772 ± 0.002 | 0.940 ± 0.014 | 3.265 ± 0.095 | 0.912 ± 0.015 | 3.019 ± 0.044 | 0.073 ± 0.000 | 0.103 ± 0.000 |
+| random_forest | 0.502 ± 0.004 | 0.774 ± 0.002 | 0.952 ± 0.023 | 3.317 ± 0.111 | 0.916 ± 0.005 | 3.002 ± 0.010 | 0.075 ± 0.000 | 0.103 ± 0.000 |
+| random | -0.000 ± 0.007 | 0.498 ± 0.003 | 0.224 ± 0.036 | 1.034 ± 0.079 | 0.190 ± 0.023 | 0.990 ± 0.087 | n/a | n/a |
+| supply_gap | 0.178 ± 0.000 | 0.569 ± 0.000 | 0.300 ± 0.000 | 1.225 ± 0.000 | 0.260 ± 0.000 | 1.205 ± 0.000 | n/a | n/a |
+| knn | 0.285 ± 0.008 | 0.685 ± 0.008 | 0.752 ± 0.023 | 2.739 ± 0.067 | 0.724 ± 0.018 | 2.519 ± 0.064 | 0.088 ± 0.000 | 0.120 ± 0.001 |
 
-### DC (n = 1100)
+### DC (n = 1271)
 
 | Model | Spearman | AUC top 20 % | precision@50 | lift@50 | precision@100 | lift@100 | MAE | RMSE |
 |---|---|---|---|---|---|---|---|---|
-| monotone_weighted | 0.449 ± 0.006 | 0.740 ± 0.004 | 0.680 ± 0.028 | 1.797 ± 0.051 | 0.578 ± 0.026 | 1.693 ± 0.032 | 0.053 ± 0.000 | 0.072 ± 0.000 |
-| unconstrained_weighted | 0.476 ± 0.009 | 0.755 ± 0.005 | 0.672 ± 0.067 | 1.782 ± 0.109 | 0.604 ± 0.009 | 1.709 ± 0.028 | 0.052 ± 0.000 | 0.072 ± 0.000 |
-| monotone | 0.444 ± 0.007 | 0.738 ± 0.007 | 0.664 ± 0.030 | 1.769 ± 0.063 | 0.580 ± 0.025 | 1.684 ± 0.028 | 0.052 ± 0.000 | 0.072 ± 0.000 |
-| random | -0.020 ± 0.027 | 0.497 ± 0.022 | 0.244 ± 0.079 | 1.088 ± 0.157 | 0.208 ± 0.064 | 1.030 ± 0.126 | n/a | n/a |
-| supply_gap | -0.005 ± 0.000 | 0.490 ± 0.000 | 0.140 ± 0.000 | 0.927 ± 0.000 | 0.170 ± 0.000 | 0.969 ± 0.000 | n/a | n/a |
-| knn | 0.156 ± 0.031 | 0.608 ± 0.017 | 0.356 ± 0.036 | 1.225 ± 0.049 | 0.366 ± 0.029 | 1.299 ± 0.045 | 0.062 ± 0.001 | 0.085 ± 0.001 |
+| extra_trees | 0.572 ± 0.005 | 0.788 ± 0.002 | 0.764 ± 0.017 | 2.017 ± 0.031 | 0.640 ± 0.025 | 1.822 ± 0.038 | 0.047 ± 0.000 | 0.067 ± 0.000 |
+| extra_trees_unconstrained | 0.575 ± 0.006 | 0.790 ± 0.002 | 0.740 ± 0.020 | 1.980 ± 0.027 | 0.636 ± 0.027 | 1.807 ± 0.028 | 0.047 ± 0.000 | 0.067 ± 0.000 |
+| random_forest | 0.465 ± 0.006 | 0.753 ± 0.007 | 0.716 ± 0.041 | 1.943 ± 0.076 | 0.614 ± 0.015 | 1.759 ± 0.015 | 0.053 ± 0.000 | 0.072 ± 0.000 |
+| random | -0.022 ± 0.029 | 0.488 ± 0.024 | 0.164 ± 0.009 | 0.896 ± 0.039 | 0.170 ± 0.020 | 0.924 ± 0.035 | n/a | n/a |
+| supply_gap | -0.024 ± 0.000 | 0.498 ± 0.000 | 0.140 ± 0.000 | 0.901 ± 0.000 | 0.150 ± 0.000 | 0.937 ± 0.000 | n/a | n/a |
+| knn | 0.172 ± 0.005 | 0.616 ± 0.009 | 0.380 ± 0.042 | 1.280 ± 0.081 | 0.368 ± 0.013 | 1.312 ± 0.035 | 0.063 ± 0.000 | 0.085 ± 0.001 |
 
 ## New-site + later-months test
 
-### AC (training sites = 2026, test sites = 283)
+Main results with 95 % ranges (2 km blocks of test sites drawn again with replacement, 1,000 times). "As in the app" = the same model with the operator unknown and the age fixed, as the app scores candidates. Lead = rank correlation of the main variant minus that of the row.
+
+| Class | Ranking | Rank correlation (Spearman) | Area under curve, top 20 % | Lead of the main variant |
+|---|---|---|---|---|
+| AC | extra_trees | 0.455 (0.352 to 0.539) | 0.734 (0.640 to 0.785) | – |
+| AC | as in the app | 0.425 (0.323 to 0.512) | 0.725 (0.632 to 0.778) | 0.029 (-0.007 to 0.070) |
+| AC | random_forest | 0.433 (0.323 to 0.520) | 0.748 (0.657 to 0.800) | 0.022 (-0.025 to 0.072) |
+| AC | nearest neighbours | 0.205 (0.087 to 0.311) | 0.682 (0.575 to 0.743) | 0.250 (0.143 to 0.360) |
+| AC | supply gap | 0.232 (0.115 to 0.327) | 0.678 (0.589 to 0.733) | 0.223 (0.108 to 0.341) |
+| DC | extra_trees | 0.566 (0.485 to 0.638) | 0.775 (0.711 to 0.839) | – |
+| DC | as in the app | 0.266 (0.160 to 0.368) | 0.674 (0.583 to 0.735) | 0.300 (0.219 to 0.386) |
+| DC | random_forest | 0.422 (0.318 to 0.514) | 0.758 (0.678 to 0.824) | 0.144 (0.072 to 0.219) |
+| DC | nearest neighbours | 0.146 (0.031 to 0.254) | 0.599 (0.497 to 0.666) | 0.421 (0.304 to 0.543) |
+| DC | supply gap | 0.049 (-0.055 to 0.147) | 0.562 (0.479 to 0.627) | 0.518 (0.392 to 0.633) |
+
+### AC (training sites = 2553, test sites = 353)
 
 | Model | Spearman | AUC top 20 % | precision@50 | lift@50 | precision@100 | lift@100 | MAE | RMSE |
 |---|---|---|---|---|---|---|---|---|
-| monotone_weighted | 0.376 | 0.678 | 0.400 | 1.438 | 0.320 | 1.352 | 0.079 | 0.105 |
-| unconstrained_weighted | 0.381 | 0.675 | 0.400 | 1.436 | 0.320 | 1.325 | 0.078 | 0.105 |
-| monotone | 0.368 | 0.676 | 0.480 | 1.622 | 0.300 | 1.310 | 0.080 | 0.106 |
-| random | -0.030 | 0.423 | 0.120 | 0.932 | 0.150 | 0.970 | n/a | n/a |
-| supply_gap | 0.213 | 0.609 | 0.300 | 1.374 | 0.300 | 1.252 | n/a | n/a |
-| knn | 0.195 | 0.673 | 0.420 | 1.414 | 0.320 | 1.258 | 0.094 | 0.125 |
+| extra_trees | 0.455 | 0.734 | 0.420 | 1.547 | 0.380 | 1.452 | 0.076 | 0.103 |
+| extra_trees_unconstrained | 0.459 | 0.736 | 0.420 | 1.564 | 0.390 | 1.444 | 0.076 | 0.103 |
+| random_forest | 0.433 | 0.748 | 0.460 | 1.572 | 0.390 | 1.457 | 0.079 | 0.105 |
+| random | 0.014 | 0.497 | 0.220 | 1.014 | 0.180 | 0.986 | n/a | n/a |
+| supply_gap | 0.232 | 0.678 | 0.360 | 1.420 | 0.370 | 1.332 | n/a | n/a |
+| knn | 0.205 | 0.682 | 0.360 | 1.409 | 0.360 | 1.370 | 0.092 | 0.120 |
 
-### DC (training sites = 484, test sites = 323)
+### DC (training sites = 629, test sites = 343)
 
 | Model | Spearman | AUC top 20 % | precision@50 | lift@50 | precision@100 | lift@100 | MAE | RMSE |
 |---|---|---|---|---|---|---|---|---|
-| monotone_weighted | 0.410 | 0.711 | 0.480 | 1.592 | 0.400 | 1.393 | 0.057 | 0.069 |
-| unconstrained_weighted | 0.439 | 0.713 | 0.460 | 1.580 | 0.360 | 1.375 | 0.055 | 0.067 |
-| monotone | 0.399 | 0.715 | 0.460 | 1.582 | 0.400 | 1.383 | 0.057 | 0.068 |
-| random | 0.105 | 0.546 | 0.240 | 1.142 | 0.230 | 1.100 | n/a | n/a |
-| supply_gap | 0.022 | 0.524 | 0.180 | 0.974 | 0.200 | 0.983 | n/a | n/a |
-| knn | 0.140 | 0.587 | 0.300 | 1.160 | 0.230 | 1.072 | 0.065 | 0.079 |
+| extra_trees | 0.566 | 0.775 | 0.560 | 1.626 | 0.450 | 1.498 | 0.057 | 0.080 |
+| extra_trees_unconstrained | 0.568 | 0.779 | 0.540 | 1.597 | 0.450 | 1.502 | 0.057 | 0.080 |
+| random_forest | 0.422 | 0.758 | 0.620 | 1.668 | 0.440 | 1.396 | 0.059 | 0.081 |
+| random | -0.031 | 0.461 | 0.180 | 0.963 | 0.170 | 0.938 | n/a | n/a |
+| supply_gap | 0.049 | 0.562 | 0.220 | 0.997 | 0.230 | 0.999 | n/a | n/a |
+| knn | 0.146 | 0.599 | 0.340 | 1.259 | 0.250 | 1.096 | 0.072 | 0.096 |
 
 ## Flags
 
@@ -58,4 +73,4 @@ No flags: the main variant beats the nearest-neighbour baseline on Spearman corr
 
 ## Variant comparison
 
-Cross-validation, AC: main variant 'monotone_weighted' versus 'unconstrained_weighted': Spearman correlation lower by 0.002, area under the curve lower by 0.004. Cross-validation, AC: main variant 'monotone_weighted' versus 'monotone': Spearman correlation higher by 0.001, area under the curve higher by 0.002. Cross-validation, DC: main variant 'monotone_weighted' versus 'unconstrained_weighted': Spearman correlation lower by 0.028, area under the curve lower by 0.015. Cross-validation, DC: main variant 'monotone_weighted' versus 'monotone': Spearman correlation higher by 0.004, area under the curve higher by 0.002. New-site test, AC: main variant 'monotone_weighted' versus 'unconstrained_weighted': Spearman correlation lower by 0.005, area under the curve higher by 0.003. New-site test, AC: main variant 'monotone_weighted' versus 'monotone': Spearman correlation higher by 0.008, area under the curve higher by 0.002. New-site test, DC: main variant 'monotone_weighted' versus 'unconstrained_weighted': Spearman correlation lower by 0.029, area under the curve lower by 0.001. New-site test, DC: main variant 'monotone_weighted' versus 'monotone': Spearman correlation higher by 0.011, area under the curve lower by 0.004.
+Cross-validation, AC: main variant 'extra_trees' versus 'extra_trees_unconstrained': Spearman correlation higher by 0.001, area under the curve higher by 0.001. Cross-validation, AC: main variant 'extra_trees' versus 'random_forest': Spearman correlation higher by 0.020, area under the curve lower by 0.001. Cross-validation, DC: main variant 'extra_trees' versus 'extra_trees_unconstrained': Spearman correlation lower by 0.003, area under the curve lower by 0.003. Cross-validation, DC: main variant 'extra_trees' versus 'random_forest': Spearman correlation higher by 0.107, area under the curve higher by 0.035. New-site test, AC: main variant 'extra_trees' versus 'extra_trees_unconstrained': Spearman correlation lower by 0.004, area under the curve lower by 0.002. New-site test, AC: main variant 'extra_trees' versus 'random_forest': Spearman correlation higher by 0.022, area under the curve lower by 0.014. New-site test, DC: main variant 'extra_trees' versus 'extra_trees_unconstrained': Spearman correlation lower by 0.002, area under the curve lower by 0.003. New-site test, DC: main variant 'extra_trees' versus 'random_forest': Spearman correlation higher by 0.144, area under the curve higher by 0.017.
