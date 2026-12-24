@@ -59,7 +59,10 @@ jobs:
           cp deploy/.env.example .env
           docker compose config --quiet
       - name: Start everything the way the server does and open the page
+        # Port 443 is sometimes already in use on GitHub's machines. The page is opened through port 80, so only that
+        # port is published here; the server still uses both (docker-compose.yml).
         run: |
+          printf 'services:\n  web:\n    ports: !override ["80:80"]\n' > docker-compose.override.yml
           docker tag ev-charging-app:ci ev-charging-app:latest
           docker compose up -d --no-build
           bash deploy/check-site.sh || { docker compose ps; docker compose logs --tail 40; exit 1; }
