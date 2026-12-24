@@ -1,29 +1,31 @@
 # Backtest of the pick rule
 
-Generated 2026-12-20 10:57 UTC by `python src/evaluate.py` (optimizer_v1 §8). Sites of the new-site test (opened late, never seen by the model) are picked by each ranking until 20% of the class's test sites are picked, keeping the class's spacing between picks. The model and nearest neighbours rank by lifetime profit ÷ investment of their predicted occupancy (the optimizer's rule with the default costs and growth, no budget); the supply gap ranks by its score; random is the mean of many random orders. Outcomes use what the picked sites really did: their observed occupancy, and the lifetime profit the same sizing gives for that observed occupancy.
+Generated 2026-12-23 16:29 UTC by `python src/evaluate.py` (optimizer_v1 §8). Sites of the new-site test (opened late, never seen by the model) are picked by each ranking until 20% of the class's test sites are picked, keeping the class's spacing between picks. The model and nearest neighbours rank by lifetime profit ÷ investment of their predicted occupancy (the optimizer's rule with the default costs and growth, no budget); "as in the app" = operator unknown, fixed age; the supply gap ranks by its score; random is the mean of many random orders. Outcomes use what the picked sites really did: their observed occupancy, and the lifetime profit the same sizing gives for that observed occupancy.
 
 Limits: the test sites are places operators already chose, so the backtest checks the ranking among plausible sites, not the search over all parking lots; observed occupancy is served, not arriving, demand.
 
 ## AC
 
-283 test sites, 57 picks, spacing 500 m.
+353 test sites, 71 picks, spacing 500 m.
 
 | Ranking | Picks | Observed mean occupancy | Observed lifetime profit per site | Share profitable |
 |---|---|---|---|---|
-| model (pick rule) | 57 | 15.8% (3.8 h) | €328 | 49% |
-| nearest neighbours | 57 | 14.5% (3.5 h) | €-809 | 39% |
-| supply gap | 57 | 14.6% (3.5 h) | €-774 | 42% |
-| random (mean of 100) | 57 | 11.1% (2.7 h) | €-4,087 | 25% |
-| all test sites | 283 | 10.9% (2.6 h) | €-4,259 | 24% |
+| model (pick rule) | 71 | 18.7% (4.5 h) | €3,218 | 58% |
+| model as in the app | 71 | 19.1% (4.6 h) | €3,611 | 54% |
+| nearest neighbours | 71 | 18.7% (4.5 h) | €3,134 | 52% |
+| supply gap | 71 | 16.6% (4.0 h) | €1,280 | 45% |
+| random (mean of 100) | 71 | 12.6% (3.0 h) | €-2,657 | 31% |
+| all test sites | 353 | 12.5% (3.0 h) | €-2,753 | 30% |
 
 ## DC
 
-323 test sites, 65 picks, spacing 3,000 m.
+343 test sites, 69 picks, spacing 3,000 m.
 
 | Ranking | Picks | Observed mean occupancy | Observed lifetime profit per site | Share profitable |
 |---|---|---|---|---|
-| model (pick rule) | 65 | 13.6% (3.3 h) | €244,975 | 91% |
-| nearest neighbours | 65 | 9.6% (2.3 h) | €128,704 | 68% |
-| supply gap | 65 | 9.2% (2.2 h) | €115,948 | 69% |
-| random (mean of 100) | 65 | 10.1% (2.4 h) | €142,280 | 73% |
-| all test sites | 323 | 10.2% (2.4 h) | €145,669 | 72% |
+| model (pick rule) | 69 | 22.0% (5.3 h) | €521,252 | 99% |
+| model as in the app | 69 | 17.8% (4.3 h) | €380,249 | 94% |
+| nearest neighbours | 69 | 15.3% (3.7 h) | €308,379 | 88% |
+| supply gap | 69 | 14.2% (3.4 h) | €268,085 | 93% |
+| random (mean of 100) | 69 | 14.2% (3.4 h) | €270,706 | 87% |
+| all test sites | 343 | 14.4% (3.5 h) | €279,078 | 87% |

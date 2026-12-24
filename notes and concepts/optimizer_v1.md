@@ -127,7 +127,7 @@ The site's fixed cost doesn't enter the pair condition; it decides only whether 
 | More points don't attract new customers | Partly; big visible hubs probably do | too small |
 | Random (Poisson) arrivals within each hour | Bunching (motorway waves, events) breaks it | too small |
 | Every day looks like the average day | No: Fridays, holidays, summer | too small |
-| Random forest pulls busy sites toward the mean | Yes (demand §5) | too small |
+| The model pulls busy sites toward the mean | Yes (demand §5) | too small |
 | A driver who finds the site full leaves | AC mostly; DC drivers often wait | too large (DC) |
 | Lost driver costs only the lost session | Ignores lost loyalty | too small |
 | Occupied time is paid at an average delivered kW | AC cars stay plugged in after full | revenue too high (AC) |

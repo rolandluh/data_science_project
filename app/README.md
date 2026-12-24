@@ -45,7 +45,7 @@ columns: [ id, lat, lon, kreis, type, occ, low_conf, feed_m, out_of_range, dc_re
 | Column | Meaning |
 |---|---|
 | `type` | "AC" or "DC" (context rule, decision record v2 section 6) |
-| `occ` | predicted mean occupancy per point at 2 points (random forest) |
+| `occ` | predicted mean occupancy per point at 2 points (extra trees model) |
 | `demand` | offered point-hours per average day today: the Erlang inversion of `occ` with the class profile (served hours at 2 points = `occ` × 48) |
 | `sat` | 1 = `occ` at or above `sizing.saturation_share` (0.95): offered demand capped there, size may be too small |
 | `low_conf` | low-confidence flag at the default distance; the page recomputes it from `feed_m` and `out_of_range` |

@@ -9,13 +9,14 @@ This project combines open data from German public institutions and OpenStreetMa
 | # | Source | Provider | Records (BW) | Date | Status |
 |---|---|---|---|---|---|
 | 1 | Ladesäulenregister | Bundesnetzagentur | 18,863 stations | Sep 2026 | ✅ In pipeline |
-| 2 | Historic charging data | MobiData BW | 6,031 stations (snapshot); 8,189 stations with daily occupancy from 36 weekly files | Jan–Oct 2026 | ✅ In pipeline |
+| 2 | Historic charging data | MobiData BW | 6,031 stations (snapshot); 11,496 stations with daily occupancy from 46 weekly files | Jan–Dec 2026 | ✅ In pipeline |
 | 3 | Parking (off-street + street) | MobiData BW | 28,475 sites | Oct 2026 | ✅ In pipeline |
 | 4 | EV share grid (5 km) | KBA | 1,563 cells | 2026 | ✅ In pipeline |
 | 5 | Population grid (100 m → 500 m) | Destatis / Zensus 2022 | 49,074 cells of 500 m | May 2022 | ✅ In pipeline |
+| 5b | Census attribute grids (100 m → 500 m): age, shares 65+ / under 18, household size, living space, rent | Destatis / Zensus 2022 | 49,074 cells of 500 m | May 2022 | ✅ In pipeline |
 | 6 | Income grid (1 km, 5 km) + district table | Bundesagentur für Arbeit | 49,074 cells of 500 m, 44 districts | Dec 2024 / Dec 2025 | ✅ In pipeline |
 | 7 | Administrative boundaries | BKG (VG250) | 44 districts | Jan 2020 | ✅ In pipeline |
-| 8 | Roads, junctions, POIs, substations, parking | OpenStreetMap | see `model_inputs.md` | Oct 2026 | ✅ In pipeline |
+| 8 | Roads, junctions, POIs (incl. rail, P+R, leisure, tourism, fuel, food), substations, parking | OpenStreetMap | see `model_inputs.md` | Oct 2026 | ✅ In pipeline |
 | 9 | Traffic counting sites | Verkehrsmonitoring BW / SVZ | 5,638 sites | 2024 | ✅ In pipeline |
 
 ### Raw files not used
@@ -42,6 +43,8 @@ This project combines open data from German public institutions and OpenStreetMa
 | Parking | 11.5 MB (2 CSVs) | 16.1 MB (MobiData GeoJSON) + 88.8 MB (combined OSM + MobiData GeoJSON) |
 | EV share grid | 0.9 MB | 0.6 MB (5 km) + 2.6 MB (500 m) |
 | Population grid | 18 MB (ZIP) | 2.2 MB |
+| Census attribute grids | 107 MB (6 ZIPs) | 3.3 MB |
+| OSM POIs | (PBF shared, 651 MB) | 18 MB (deduplicated) |
 | Income | 0.7 MB (ZIP) + 4.1 MB (xlsx) | 3.6 MB |
 | Boundaries | 67 MB (ZIP) | 7.1 MB (2 GeoJSON files) |
 

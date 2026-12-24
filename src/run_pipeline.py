@@ -16,7 +16,7 @@ Then: python src/serve.py -> http://localhost:8000/app/
 Every step is its own script and can still be run alone. Steps run in their own Python process, in order; the run
 stops at the first failing step and says how to resume. Uncaught errors are also written to logs/error.log.
 --rebuild only deletes files the pipeline generates in data/processed/model/ and data/processed/app/; it never
-touches data/raw/ or the extract outputs (delete those by hand to download or extract again, see CLAUDE.md).
+touches data/raw/ or the extract outputs (delete those by hand to download or extract again, see docs/pipeline.md).
 """
 import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
 import argparse
@@ -35,9 +35,9 @@ STEPS = [
     ("extract", "extract.py", "download raw data and build the processed files (incl. occupancy, hourly profile, traffic)", []),
     ("prepare", "prepare.py", "site table, candidates, cells and their features",
      [M / f"{n}.parquet" for n in ("sites", "site_features", "candidates", "candidate_features", "cells", "cell_features")]),
-    ("analyze", "analyze.py", "random forest: block cross-validation, new-site test, final models (~11 min)",
+    ("analyze", "analyze.py", "demand model: block cross-validation, final models (~11 min); the new-site test only with --final-test",
      [M / "cv_predictions.parquet", M / "cv_tuning.json", M / "newsite.parquet", M / "newsite_tuning.json",
-      M / "model_meta.json", M / "rf_*.joblib"]),  # every model file, also of variants no longer in params.VARIANTS
+      M / "model_meta.json", M / "model_*.joblib", M / "rf_*.joblib"]),  # every model file, also of older variants
     ("evaluate", "evaluate.py", "baselines, metrics and backtest of the pick rule -> docs/results/metrics.md, backtest.md", []),
     ("validate", "validate.py", "diagnostics, low-confidence distance, Erlang calibration -> docs/results/validation.md (~4 min)", []),
     ("predict", "predict.py", "predictions for all candidates and cells",
@@ -80,9 +80,9 @@ def rebuild(steps, assume_yes):
     print(f"Deleted {len(files)} files.")
 
 
-def run_step(name, script):
+def run_step(name, script, *options):
     start = time.time()
-    code = subprocess.call([sys.executable, str(ROOT / "src" / script)], cwd=ROOT)
+    code = subprocess.call([sys.executable, str(ROOT / "src" / script), *options], cwd=ROOT)
     return code, time.time() - start
 
 
@@ -94,6 +94,7 @@ def main():
     parser.add_argument("--rebuild", action="store_true", help="delete the generated outputs of the selected steps first")
     parser.add_argument("--yes", action="store_true", help="do not ask before --rebuild deletes files")
     parser.add_argument("--tests", action="store_true", help="run python -m pytest tests after the last step")
+    parser.add_argument("--final-test", action="store_true", help="also score the new-site test (once, for the final model)")
     parser.add_argument("--list", action="store_true", help="list the steps and exit")
     args = parser.parse_args()
 
@@ -111,7 +112,7 @@ def main():
     total = time.time()
     for i, (name, script, what, _) in enumerate(steps, 1):
         print(f"\n=== [{i}/{len(steps)}] {name}: {what}", flush=True)
-        code, seconds = run_step(name, script)
+        code, seconds = run_step(name, script, *(["--final-test"] if args.final_test and name == "analyze" else []))
         timings.append((name, seconds))
         if code != 0:
             print(f"\nStep '{name}' failed (exit code {code}). Fix the error above (also in logs/error.log), then resume with:\n"

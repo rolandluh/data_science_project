@@ -30,7 +30,7 @@ atomic step, so visitors always get one complete release, never a mix of old and
    validated model (prepare -> predict -> optimize -> app_data). --retrain (or RETRAIN_MODEL=true) retrains instead,
    and the result is published only if it ranks sites at least as well as the current model (src/release_checks.py).
 5. src/release_checks.py checks the release. Only if every check passes is it loaded into the database
-   (one transaction, src/load_database.py --replace-all) and put online. Then the downloaded raw files and all but
+   (one transaction, src/load_database.py --website) and put online. Then the downloaded raw files and all but
    the newest KEEP_RELEASES releases are deleted. Any failure leaves the current release online and untouched.
 
 Code updates: every release records a fingerprint of the code that computes the results (RESULT_CODE). When the
@@ -60,6 +60,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import error_log
+import params as P
 import release_checks as RC
 from download import PREVIOUS_ENV, UNAVAILABLE_ENV, discover_register
 
@@ -77,7 +78,7 @@ def _flag(name, default):
 
 
 DATA_ROOT = Path(_env("DATA_ROOT", "/data"))  # releases, static inputs and status (a Docker volume on the server)
-REFRESH_INTERVAL_DAYS = int(_env("REFRESH_INTERVAL_DAYS", "61"))  # ~ every two months
+REFRESH_INTERVAL_DAYS = int(_env("REFRESH_INTERVAL_DAYS", "30"))  # ~ every month
 REFRESH_HOUR = int(_env("REFRESH_HOUR", "3"))  # local hour at which a due refresh starts (at night)
 TIMEZONE = ZoneInfo(_env("TZ", "Europe/Berlin"))
 KEEP_RELEASES = int(_env("KEEP_RELEASES", "2"))  # the one online and the one before it, for rollback
@@ -114,7 +115,13 @@ REGISTER_OUTPUTS = ("ladesaeulen.json", "nachfrage_luecke_500m_bw.json")
 # Raw files downloaded again every time (never kept in static-raw)
 DOWNLOADED_RAW = ("Ladesaeulenregister_*.csv", "parkplaetze_bw_wfs.csv", "baden-wuerttemberg-latest.osm.pbf")
 # Large downloads that never change (2020 boundaries, Zensus 2022): kept in static-raw after the first download
-CACHED_DOWNLOADS = ("vg250.zip", "zensus2022_bevoelkerung_gitter.zip", "zensus2022_wohnungen_gebaeudetyp.zip")
+CACHED_DOWNLOADS = ("vg250.zip", "zensus2022_bevoelkerung_gitter.zip", "zensus2022_wohnungen_gebaeudetyp.zip",
+                    # census attribute grids (extract.CENSUS_ATTRIBUTES)
+                    *(f"zensus2022_{name}.zip" for name in (
+                        "Durchschnittsalter_in_Gitterzellen", "Anteil_ab_65-jaehrige_in_Gitterzellen",
+                        "Anteil_unter_18-jaehrige_in_Gitterzellen", "Durchschnittliche_Haushaltsgroesse_in_Gitterzellen",
+                        "Durchschnittliche_Wohnflaeche_je_Bewohner_in_Gitterzellen",
+                        "Zensus2022_Durchschn_Nettokaltmiete")))
 NOT_IMPORTED = ("historie", "historie_parquet", "quick")  # weekly history (tens of GB) and quick test models
 # Model outputs rebuilt with the new data; everything else in model/ is the trained model (RC.model_files)
 RESCORED = ["model/candidates.parquet", "model/candidate_features.parquet", "model/cells.parquet",
@@ -397,8 +404,14 @@ def delete(processed: Path, names, log: Log, why: str) -> None:
 def model_variant(processed: Path) -> str:
     meta = processed / "model" / "model_meta.json"
     if meta.is_file():
-        return json.loads(meta.read_text(encoding="utf-8")).get("main_variant", "monotone_weighted")
-    return "monotone_weighted"
+        return json.loads(meta.read_text(encoding="utf-8")).get("main_variant", P.MAIN_VARIANT)
+    return P.MAIN_VARIANT
+
+
+def has_model(processed: Path) -> bool:
+    """True if the main model can be loaded; models saved before 23 Dec 2026 (rf_*.joblib) cannot."""
+    return (processed / "model" / "model_meta.json").is_file() and \
+        (processed / "model" / f"model_{model_variant(processed)}.joblib").is_file()
 
 
 def file_inventory(processed: Path) -> dict:
@@ -431,7 +444,8 @@ def checks(release: Path, previous: Path | None, mode: str) -> list[tuple[str, s
     found += RC.check_unchanged(processed, prev_processed, RC.TRAINING_FILES, "training data")
     if mode == "retrain":
         found += RC.check_retrained(release / "docs" / "results", previous / "docs" / "results" if previous else None,
-                                    model_variant(processed), RETRAIN_MAX_SPEARMAN_DROP)
+                                    model_variant(processed), RETRAIN_MAX_SPEARMAN_DROP,
+                                    model_variant(prev_processed) if prev_processed else None)
     else:
         found += RC.check_unchanged(processed, prev_processed, RC.model_files(processed), "the trained model")
     return found
@@ -444,9 +458,8 @@ def load_database(processed: Path, release_name: str, log: Log) -> None:
     if not (os.environ.get("DATABASE_URL") or os.environ.get("DATABASE_URL_UNPOOLED")):
         raise RefreshError("LOAD_DATABASE is on but DATABASE_URL is not set")
     log("Database: loading the release into a staging schema, then replacing the old tables in one transaction")
-    command = [sys.executable, "-u", str(SRC / "load_database.py"), "--processed", str(processed), "--replace-all",
-               "--release", release_name,
-               "--operators-xlsx", str(processed.parent / "raw" / "EV_Charging_Operators_Baden_Wuerttemberg.xlsx")]
+    command = [sys.executable, "-u", str(SRC / "load_database.py"), "--processed", str(processed), "--website",
+               "--release", release_name]
     process = subprocess.run(command, cwd=PROJECT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              encoding="utf-8", errors="replace")
     for line in process.stdout.splitlines():
@@ -560,6 +573,9 @@ def refresh(store: Store, retrain: bool = RETRAIN_MODEL, use_db: bool = True) ->
     if previous is None:
         raise RefreshError("nothing is online yet; import the team's data first: python src/refresh.py import <folder>")
     mode = "retrain" if retrain else "refresh"
+    if not retrain and not has_model(previous / "data" / "processed"):
+        raise RefreshError(f"release {previous.name} has no model this version can load (rf_*.joblib is the old format); "
+                           "import the team's current data folder, or run python src/refresh.py run --retrain")
 
     def body(partial: Path, release_id: str, now: datetime, log: Log) -> Path:
         processed = partial / "data" / "processed"

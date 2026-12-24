@@ -115,8 +115,8 @@ def architecture():
     box(d, 212, 214, 170, 42, ["web (Caddy)", "ports 80 / 443, automatic HTTPS", "pages + data of 'current'"])
     # Containers
     box(d, 125, 128, 85, 46, ["db", "Postgres 17", "via SSH tunnel"])
-    box(d, 222, 128, 100, 46, ["scheduler", "src/refresh.py", "every ~2 months"], fill=GREEN_BG, stroke=GREEN)
-    box(d, 375, 128, 96, 46, ["errorlog", "src/serve.py", "POST /log-error"])
+    box(d, 222, 128, 100, 46, ["scheduler", "src/refresh.py", "every month"], fill=GREEN_BG, stroke=GREEN)
+    box(d, 375, 128, 96, 46, ["api (Flask)", "src/api.py", "/api/, /log-error"])
     # Volumes and folders
     box(d, 125, 18, 85, 54, ["pgdata", "volume:", "database files"], fill=GREY_BG, stroke=GREY, size=7.5)
     box(d, 222, 18, 70, 54, ["./seed", "team data", "folder (first", "import)"], fill=GREY_BG, stroke=GREY, size=7.5)
@@ -125,7 +125,7 @@ def architecture():
     # Arrows
     arrow(d, 297, 296, 297, 257)
     arrow(d, 370, 214, 410, 175)
-    label(d, 396, 200, "/log-error", anchor="start")
+    label(d, 396, 200, "/api/, /log-error", anchor="start")
     arrow(d, 360, 214, 360, 73, color=GREY, dash=[3, 2])
     label(d, 364, 100, "reads 'current'", anchor="start", size=6.5)
     arrow(d, 105, 196, 240, 175, color=amber)
@@ -144,13 +144,13 @@ def architecture():
 
 def refresh_flow():
     steps = [
-        ("Scheduler looks at the clock every 15 minutes", "release online older than 61 days and it is 03:00-03:59?", GREY_BG, GREY),
+        ("Scheduler looks at the clock every 15 minutes", "release online older than 30 days and it is 03:00-03:59?", GREY_BG, GREY),
         ("New release folder = copy of the release online", "releases/<date_time>.partial", BLUE_BG, NAVY),
         ("Find the newest charging register", "Bundesnetzagentur download page; kept if not newer", BLUE_BG, NAVY),
         ("Delete outputs of changing sources", "register, parking, OpenStreetMap layers, old predictions", BLUE_BG, NAVY),
         ("extract.py: download and rebuild", "only the deleted layers; static inputs from static-raw", BLUE_BG, NAVY),
         ("prepare.py: candidates and 500 m cells", "features from the new data; training table kept", BLUE_BG, NAVY),
-        ("predict.py: score with the TRAINED model", "random forest and training data unchanged (fingerprints)", GREEN_BG, GREEN),
+        ("predict.py: score with the TRAINED model", "demand model and training data unchanged (fingerprints)", GREEN_BG, GREEN),
         ("optimize.py + app_data.py", "sizing, picks, browser files for the page", BLUE_BG, NAVY),
         ("release_checks.py: 8 checks", "files, versions, row counts, BW, predictions, model", AMBER_BG, colors.HexColor("#B26A00")),
         ("Database: load into ev_staging, swap", "old tables replaced in one transaction", BLUE_BG, NAVY),
@@ -190,8 +190,8 @@ def release_folders():
     items = [
         (118, "static-raw/", "hand-added and static inputs (KBA, income, Zensus, ...)", GREY_BG, GREY),
         (86, "releases/2026-12-14_0300/", "previous release, kept for rollback", BLUE_BG, NAVY),
-        (54, "releases/2027-02-13_0300/", "data/processed, docs/results, release.json", GREEN_BG, GREEN),
-        (22, "current  ->  releases/2027-02-13_0300", "the web server serves this link", GREEN_BG, GREEN),
+        (54, "releases/2027-01-13_0300/", "data/processed, docs/results, release.json", GREEN_BG, GREEN),
+        (22, "current  ->  releases/2027-01-13_0300", "the web server serves this link", GREEN_BG, GREEN),
     ]
     for y, name, sub, fill, stroke in items:
         box(d, 60, y, 250, 26, [name, sub], fill=fill, stroke=stroke, size=7.8)
@@ -210,9 +210,9 @@ def timeline():
     d = Drawing(WIDTH, 80)
     y = 40
     d.add(Line(10, y, WIDTH - 10, y, strokeColor=NAVY, strokeWidth=1.5))
-    events = [("Dec 2026", "import of team data", "release 1", GREEN), ("Feb 2027", "refresh", "release 2", NAVY),
-              ("Apr 2027", "refresh", "release 3", NAVY), ("Jun 2027", "refresh", "release 4", NAVY),
-              ("Aug 2027", "refresh", "...", NAVY)]
+    events = [("Dec 2026", "import of team data", "release 1", GREEN), ("Jan 2027", "refresh", "release 2", NAVY),
+              ("Feb 2027", "refresh", "release 3", NAVY), ("Mar 2027", "refresh", "release 4", NAVY),
+              ("Apr 2027", "refresh", "...", NAVY)]
     step = (WIDTH - 60) / (len(events) - 1)
     for i, (when, what, rel, color) in enumerate(events):
         x = 30 + i * step
@@ -220,7 +220,7 @@ def timeline():
         label(d, x, y + 12, when, size=8, color=colors.black, bold=True)
         label(d, x, y - 16, what, size=7.2)
         label(d, x, y - 26, rel, size=7.2)
-    label(d, WIDTH / 2, 70, "every ~61 days at 03:00 (Europe/Berlin); a missed run is caught up the next night",
+    label(d, WIDTH / 2, 70, "every ~30 days at 03:00 (Europe/Berlin); a missed run is caught up the next night",
           size=7.5, color=GREY)
     return d
 
@@ -268,9 +268,9 @@ def build():
         "<b>Hosts the whole app on one server</b> in Docker containers: the recommender page (<i>/app/</i>), the data "
         "explorer (<i>/explorer/</i>) and the mock-up (<i>/mockup/</i>), with a secure connection (HTTPS) when a domain "
         "is set.",
-        "<b>Refreshes the data on its own about every two months</b> (61 days, at night): newest charging register, "
+        "<b>Refreshes the data on its own about every month</b> (30 days, at night): newest charging register, "
         "parking and OpenStreetMap data are downloaded; candidates and 500 m cells are rebuilt and scored again.",
-        "<b>Keeps the trained model</b>: the random forest and its training data (occupancy from the ~44 GB history) "
+        "<b>Keeps the trained model</b>: the demand model and its training data (occupancy from the ~44 GB history) "
         "are carried over byte for byte and used to score the new data. Retraining happens only on purpose, and a "
         "retrained model goes online only if it is not worse.",
         "<b>Checks every new release</b> (8 checks) before anything changes. A failed refresh changes nothing: the "
@@ -282,10 +282,10 @@ def build():
     ])
     s += [Spacer(1, 6), p("Main pieces", H2), table([
         ["Piece", "File", "Role"],
-        ["Containers", "docker-compose.yml, Dockerfile", "web (Caddy), scheduler, errorlog, db (Postgres)"],
+        ["Containers", "docker-compose.yml, Dockerfile", "web (Caddy), api (Flask), scheduler, db (Postgres)"],
         ["Refresh and releases", "src/refresh.py", "import, run, schedule, status, rollback, load-db"],
         ["Checks", "src/release_checks.py", "8 checks a release must pass before it goes online"],
-        ["Database load", "src/load_database.py --replace-all", "every data file as a table, swapped in atomically"],
+        ["Database load", "src/load_database.py --website", "refreshed files as tables, swapped in one transaction; other tables kept"],
         ["Web server", "deploy/Caddyfile", "pages, public data files only, status, error reports"],
         ["Server setup / update", "deploy/setup-server.sh, deploy/update.sh", "Docker, firewall, swap, start; pull and restart"],
         ["Automation of code", ".github/workflows/deploy.yml", "tests + build on pull requests, deploy after merge"],
@@ -300,10 +300,11 @@ def build():
         ["Container", "What it does"],
         ["web (Caddy)", "Serves the pages and the JSON / GeoJSON files of the release that is online. Model files, "
                         "Parquet tables and raw data are never public. Gets an HTTPS certificate by itself."],
-        ["scheduler", "Imports the team's data folder on the first start, then runs the refresh about every two "
-                      "months. All commands: <i>docker compose exec scheduler python src/refresh.py ...</i>"],
-        ["errorlog", "Receives the error reports the pages send and appends them to logs/error.log."],
-        ["db (Postgres 17)", "Every data file as a table; table _release says which release it holds. Port only on "
+        ["scheduler", "Imports the team's data folder on the first start, then runs the refresh about every "
+                      "month. All commands: <i>docker compose exec scheduler python src/refresh.py ...</i>"],
+        ["api (Flask)", "Results from the database as JSON under /api/ (read-only). Also receives the error reports the pages "
+                        "send and appends them to logs/error.log."],
+        ["db (Postgres 17)", "The refreshed data files as tables; table _release says which release it holds. Port only on "
                              "the server itself (access through an SSH tunnel). Can be swapped for the team's Neon "
                              "database with DATABASE_URL."],
     ], [3.2 * cm, WIDTH - 3.2 * cm]), Spacer(1, 4),
@@ -319,7 +320,7 @@ def build():
 
     # Page 4: refreshed vs fixed, trained model
     s += [p("3. What is refreshed and what stays fixed", H1), table([
-        ["Data", "Every 2 months?", "Why"],
+        ["Data", "Every month?", "Why"],
         ["Charging register (Bundesnetzagentur)", "Yes, if newer", "Newest dated file found on the official download "
                                                                   "page; new stations lower nearby predictions"],
         ["Supply gap layer", "Yes", "Uses the register"],
@@ -400,7 +401,7 @@ def build():
         ["POSTGRES_PASSWORD", "random", "Password of the database container"],
         ["DATABASE_URL", "database container", "Other Postgres database to load, e.g. the team's Neon database"],
         ["LOAD_DATABASE", "true", "false = no database load"],
-        ["REFRESH_INTERVAL_DAYS", "61", "Age of the release after which it is refreshed"],
+        ["REFRESH_INTERVAL_DAYS", "30", "Age of the release after which it is refreshed"],
         ["REFRESH_HOUR", "3", "Local hour at which a due refresh starts"],
         ["KEEP_RELEASES", "2", "Releases kept on disk (online + rollback)"],
         ["RETRAIN_MODEL", "false", "Retrain at every refresh (only published if not worse)"],

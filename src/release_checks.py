@@ -49,8 +49,9 @@ DISTRICTS = 44  # city and rural districts of Baden-Württemberg
 # The trained model and the tables it was trained and validated on (src/analyze.py, src/validate.py)
 MODEL_FILES = [
     "model/model_meta.json", "model/sites.parquet", "model/site_features.parquet", "model/cv_predictions.parquet",
-    "model/cv_tuning.json", "model/newsite.parquet", "model/newsite_tuning.json", "model/validation.json",
+    "model/cv_tuning.json", "model/validation.json",
 ]
+FINAL_TEST_FILES = ["model/newsite.parquet", "model/newsite_tuning.json"]  # only after python src/analyze.py --final-test
 BW_LAT, BW_LON = (47.4, 49.9), (7.4, 10.6)  # generous box around Baden-Württemberg
 MAX_OUTSIDE_BW = 0.01  # share of register rows allowed outside the box
 
@@ -64,9 +65,9 @@ def sha256(path: Path) -> str:
 
 
 def model_files(processed: Path) -> list[str]:
-    """MODEL_FILES plus every saved forest (rf_<variant>.joblib)."""
-    forests = sorted(f"model/{p.name}" for p in (processed / "model").glob("rf_*.joblib"))
-    return MODEL_FILES + forests
+    """MODEL_FILES plus every saved model (model_<variant>.joblib) and the new-site test, if it was run."""
+    models = sorted(f"model/{p.name}" for p in (processed / "model").glob("model_*.joblib"))
+    return MODEL_FILES + models + [name for name in FINAL_TEST_FILES if (processed / name).is_file()]
 
 
 def row_count(path: Path) -> int | None:
@@ -98,8 +99,8 @@ def check_files(processed: Path) -> list[tuple[str, str]]:
     missing = [name for name in needed if not (processed / name).is_file()]
     if missing:
         results.append((ERROR, f"missing files: {', '.join(missing)}"))
-    if not list((processed / "model").glob("rf_*.joblib")):
-        results.append((ERROR, "no trained model (model/rf_*.joblib)"))
+    if not list((processed / "model").glob("model_*.joblib")):
+        results.append((ERROR, "no trained model (model/model_*.joblib)"))
     for path in sorted(processed.glob("*.json")) + sorted(processed.glob("*.geojson")) + \
             sorted(processed.glob("app/*.json")) + sorted(processed.glob("model/*.json")):
         try:
@@ -221,14 +222,20 @@ def cv_spearman(metrics_json: Path, variant: str) -> dict[str, float]:
             if cls in metrics.get("cv", {}) and variant in metrics["cv"][cls]}
 
 
-def check_retrained(results_new: Path, results_old: Path | None, variant: str, max_drop: float) -> list[tuple[str, str]]:
-    """Retrained model: the rank correlation of the spatial cross-validation must not fall by more than max_drop."""
+def check_retrained(results_new: Path, results_old: Path | None, variant: str, max_drop: float,
+                    old_variant: str | None = None) -> list[tuple[str, str]]:
+    """Retrained model: the rank correlation of the spatial cross-validation must not fall by more than max_drop.
+    old_variant: main variant of the current model, if it has another name."""
     new_file = results_new / "metrics.json"
     if not new_file.is_file():
         return [(ERROR, "retrained, but docs/results/metrics.json was not written (src/evaluate.py)")]
     if results_old is None or not (results_old / "metrics.json").is_file():
         return [(WARNING, "no metrics of the current model to compare the retrained model with")]
-    new, old = cv_spearman(new_file, variant), cv_spearman(results_old / "metrics.json", variant)
+    new, old = cv_spearman(new_file, variant), cv_spearman(results_old / "metrics.json", old_variant or variant)
+    if set(new) != {"AC", "DC"}:
+        return [(ERROR, f"docs/results/metrics.json has no cross-validation result for {variant}")]
+    if set(old) != {"AC", "DC"}:
+        return [(WARNING, f"the current metrics.json has no result for {old_variant or variant}: retrained model not compared")]
     results = []
     for cls in sorted(set(new) & set(old)):
         if new[cls] < old[cls] - max_drop:

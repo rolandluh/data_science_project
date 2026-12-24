@@ -6,7 +6,7 @@ The optimizer concept (profit objective, sizing with the Erlang correction, econ
 
 A section marked "stays as in v1" is unchanged; v1 holds its full text. In a changed section, only the changed or new items are listed; everything else in that section stays as in v1.
 
-Status: **design, no code yet.** Nothing here is final until it moves into `docs/analysis_plan.md`.
+Status: **built; model chosen, tested once and final since 23 Dec 2026** (entries dated 23 Dec 2026). Results: `docs/results/metrics.md` (final test), `docs/results/model_comparison.md` (choice of the model).
 
 **Legend:** as in v1 (✅ decided, ❓ uncertain, ⬜ unaddressed).
 
@@ -26,6 +26,9 @@ As in v1, except:
 | Energy and returns | Not shown | Shown per site as labelled estimates | ✅ |
 | Sample weights | Leaning yes (√valid days) | √valid days in the main model | ✅ |
 | Optimizer concept | In v1 | Collected in `optimizer_v1.md`; sizing there replaced by the Erlang marginal-pair rule (decided 9 Dec 2026, implemented 10 Dec 2026) | ✅ |
+| Model (23 Dec 2026) | One RandomForest for AC and DC, raw target | Extra trees, separate models for AC and DC, square root of occupancy | ✅ |
+| Usage data (23 Dec 2026) | Until Oct 2026, no seasonal correction | Until 20 Dec 2026; corrected for season, missing idle days and stuck stations | ✅ |
+| New-site test (23 Dec 2026) | Cut on 1 Jul 2026 | Cut on 5 Oct 2026, run once, with 95 % ranges | ✅ |
 | Existing stations in the optimizer | Only through the competition features | Also a minimum distance to existing stations of the same class (AC 250 m, DC 1,000 m) | ✅ |
 
 ---
@@ -40,7 +43,9 @@ Stays as in v1, except:
 
 ## 2. Data and sample
 
-Stays as in v1.
+Stays as in v1, except:
+
+✅ **Usage data until 20 Dec 2026** (23 Dec 2026): 5,298 site parts (4,027 AC, 1,271 DC); before: 4,583. deer GmbH is left out, because its data mix public charging with car sharing (`params.EXCLUDED_OPERATORS`).
 
 ---
 
@@ -49,6 +54,11 @@ Stays as in v1.
 Stays as in v1, except:
 
 ✅ **Peak occupancy is still not modelled.** Sizing uses the predicted mean through the Erlang model with an hourly profile (`optimizer_v1.md` §4, in the code since 10 Dec 2026; the target-utilization rule of §5 is retired); saturation is only the "overused stations" map layer (`optimizer_v1.md` §2).
+
+✅ **Usage corrected before averaging** (23 Dec 2026, `src/prepare.py`):
+- *Season:* each day is divided by the usage level of that day, estimated by comparing every station with itself. *Why:* stations were observed in different months, so their means are not directly comparable. *Effect:* the usage level fits a later period better (earlier usage as a share of Oct–Dec usage: AC 0.80 → 0.88, DC 0.73 → 0.76). The ranking does not improve: the order of the sites is almost the same (rank correlation 0.997 AC, 0.990 DC), and so is the model's score. Kept for a fair usage level, not for accuracy.
+- *Idle days:* since 14 Aug 2026 the feed only reports changes, so quiet days went missing. Gaps of up to 14 days that start idle count as idle. *Effect:* mean usage AC −6.4 %, DC −3.9 %, ranking almost unchanged.
+- *Stuck stations:* three or more days in a row charging without a new session are left out.
 
 ✅ **The energy conversion feeds revenue** (`optimizer_v1.md` §5). Energy stays out of the target.
 
@@ -63,11 +73,19 @@ Stays as in v1, except:
 - *What decides it:* the competition check in §8.
 - *Limits:* the busy-area signal must then come from the other features, so rank metrics may drop; report the difference. Supply stays endogenous, so the constrained effect is still not causal.
 
+✅ **Feature groups added** (23 Dec 2026): census (average age, shares under 18 and 65+, household size, living space, rent), six more kinds of destinations, and the distance to eight kinds of destinations. 58 features in total. The distances improve the ranking of DC sites (+0.023 as a new site, better in 5 of 5 repeats) and make almost no difference for AC (+0.001).
+
 ---
 
 ## 5. Models and sizing
 
-Stays as in v1 (RandomForest regressor, pooled AC/DC model, raw target, point count not a feature), except the sizing rule and one correction.
+Stays as in v1 (point count not a feature), except the model, the sizing rule and one correction.
+
+✅ **Model: extra trees, separate for AC and DC, trained on the square root of occupancy** (23 Dec 2026; replaces the pooled RandomForest on raw occupancy). Settings are tuned by block cross-validation; the final model uses all sites.
+- *Why extra trees:* about 45 variants were compared, among them gradient boosting (XGBoost, LightGBM, CatBoost), a superlearner and a pre-trained neural network. Rule: the simplest model wins unless a combination is clearly better at ranking new sites in both classes. None was (extra trees with CatBoost: +0.002 AC, +0.003 DC).
+- *Why separate models:* AC and DC usage follows different patterns. Check with fixed settings: ranking of new DC sites +0.031 against one shared model, AC unchanged (+0.002).
+- *Why the square root:* a few very busy sites would otherwise dominate the training. Same check: overall ranking +0.012 AC, +0.008 DC; as a new site +0.004 and +0.006; the error is about the same. A small gain. Predictions are squared back and scaled to the observed mean.
+- *Limits:* the combinations have a slightly lower error and rank DC sites of the same operator better. The other variants were screened on the data before the idle-day correction. Very busy sites are still predicted too low.
 
 ✅ **Sizing: target-utilization rule** (changed 8 Dec 2026 after supervisor feedback; replaces v1's saturation rule). **Superseded by the Erlang marginal-pair rule in `optimizer_v1.md` §4 (decided 9 Dec 2026, in the code since 10 Dec 2026); kept here as the record of the earlier rule. The Comfortable / Standard / Lean levels are removed from the code and the page.**
 1. The prediction for a candidate is read as occupancy at the reference size of 2 points (as in v1).
@@ -89,7 +107,7 @@ Stays as in v1 (RandomForest regressor, pooled AC/DC model, raw target, point co
 - *Dropped from v1:* the full-day definition, the lookup table, the full-day targets (AC ≈ 31%, DC ≈ 5% of days) and the 90% vs 100% sensitivity check. The queueing (Erlang) model was postponed here; `optimizer_v1.md` §4 adopts it (9 Dec 2026).
 - *Effort:* about half a day, no new dependency.
 
-✅ **Sample weights √(valid days) in the main model** (decided 9 Dec 2026; v1 §10 "leaning yes"). Main variant `monotone_weighted`; the comparison variants differ from it in one setting each (`unconstrained_weighted`: no monotone constraint; `monotone`: no weights), so each comparison isolates one choice (§8).
+✅ **Sample weights √(valid days) in the main model** (decided 9 Dec 2026; v1 §10 "leaning yes"). Main variant at the time `monotone_weighted` (since 23 Dec 2026 `extra_trees`, same weights); the comparison variants differ from it in one setting each (`unconstrained_weighted`: no monotone constraint; `monotone`: no weights), so each comparison isolates one choice (§8).
 - *Why:* a site's mean occupancy is measured more reliably the more valid days it has (14 days vs 250 days). The square root lets long-observed sites count more without letting them dominate.
 - *Limits:* the weights change Spearman and area under curve by about 0.01 or less (largest: new-site test, DC Spearman +0.011), so the choice matters little for the ranking. Metrics stay unweighted (each site counts once); the inner tuning fits with weights and scores without.
 
@@ -109,7 +127,8 @@ Stays as in v1, except:
 
 ✅ **Low-confidence distance: error and ranking must both hold** (decided 9 Dec 2026; refines v1 §7). A distance bin counts as reliable while its mean absolute error is at most 1.25 × and its Spearman rank correlation at least 0.75 × the values below 1 km; the default distance is the largest such well-populated bin (`src/validate.py`, `params.RELIABLE_*`).
 - *Why:* the error alone barely grows with distance (it gave 10 km), while the ranking, which the optimizer relies on, degrades from 0.55 below 250 m to 0.31 at 5–10 km. With the rank condition the default is 3 km.
-- *Limits:* both factors are judgement.
+- *Since the retraining (23 Dec 2026) the same rule gives 10 km:* the ranking of the new model stays at 0.45 at 5–10 km, 83 % of its value below 1 km. Flagged candidates: 10.0 % (before 15.9 %), almost all because a key feature lies outside the training range; 0.1 % because of the distance. With the operator unknown, as in the app, the ranking keeps 82 % at 5–10 km.
+- *Limits:* both factors are judgement. The 5–10 km bin holds only about 140 sites; for AC alone with the operator unknown it keeps 73 %, just under the limit. Beyond 10 km there are no data to judge.
 
 ✅ **Peak-related censoring is no longer handled through sizing in the code** (v1: "Peak-related censoring is handled through sizing (§5)"). The implemented sizing uses mean occupancy only, so busy sites come out slightly undersized (§5 limits). The Erlang sizing adds drivers turned away at full sites back through its inversion (`optimizer_v1.md` §4; implemented 10 Dec 2026). Censoring of the mean target stays documented; no Tobit model.
 
@@ -117,7 +136,19 @@ Stays as in v1, except:
 
 ## 8. Validation
 
-Stays as in v1, plus two checks (the full optimizer validation plan: `optimizer_v1.md` §8):
+✅ **New-site test: cut on 5 Oct 2026, run once on 23 Dec 2026** (v1: 1 Jul 2026). Train: 3,182 site parts opened before 2025, usage before the cut. Test: 696 site parts opened from 2025 (353 AC, 343 DC), usage after the cut. Rank correlation with 95 % range:
+
+| | AC | DC |
+|---|---|---|
+| Model, operator known | 0.455 (0.352 to 0.539) | 0.566 (0.485 to 0.638) |
+| Model as in the app, operator unknown | 0.425 (0.323 to 0.512) | 0.266 (0.160 to 0.368) |
+| Model used before (random forest), operator known | 0.433 (0.323 to 0.520) | 0.422 (0.318 to 0.514) |
+| Nearest neighbours | 0.205 (0.087 to 0.311) | 0.146 (0.031 to 0.254) |
+
+- *Reading:* clearly better than nearest neighbours in both classes and than the earlier model for DC; for AC the lead over the earlier model is within the uncertainty.
+- *Limits:* some of these sites had been scored in earlier tests, so the test is new in time, not a first look. The model is not changed after this test.
+
+Otherwise stays as in v1, plus two checks (the full optimizer validation plan: `optimizer_v1.md` §8):
 
 ✅ **Competition check (§4):** partial dependence of the competition features on the first model; constrained vs unconstrained model in the same block CV (metrics per AC and DC); distance of the optimizer's picks to the nearest existing station. Decided 9 Dec 2026.
 
@@ -239,7 +270,12 @@ Stays as in v1.
 
 ## 12. Postponed
 
-Stays as in v1. Optimizer items: `optimizer_v1.md` §11.
+Stays as in v1. Optimizer items: `optimizer_v1.md` §11. Done since then: separate AC and DC models, comparison with other learners and a superlearner, target transformation, daily normalization, bootstrap ranges, scoring the test at the fixed candidate age.
+
+New ideas (23 Dec 2026):
+- **Operator type as an input in the app:** the user picks it, and the prediction uses it instead of the average over all types. Tackles the largest weakness: the operator is the most important input, but unknown for a new site.
+- **Range instead of one number per site** in the app, from the errors of similar sites in the cross-validation.
+- **Check the recommendations later:** compare new stations that open in 2027 with what the model predicted for their location.
 
 ---
 

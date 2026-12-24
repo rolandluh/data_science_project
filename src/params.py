@@ -18,6 +18,7 @@ HOW TO APPLY A CHANGE (each block below has a "RERUN:" line)
 - Cost and price values can also be changed in the page itself (Budget -> Detailed), without any rerun: the values
   here are only the defaults the page starts with.
 """
+import os
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -60,13 +61,22 @@ OWN_SITE_M = 50  # register points within 50 m count as the site's own points an
 # RERUN: python src/run_pipeline.py --rebuild --from prepare     (~17 min, retrains the model)
 RESIDENTS_M = 1000  # residents, income, home-charging share: 1 km disc (decided)
 DESTINATIONS_M = 500  # OSM destinations: 500 m disc (decided)
-POI_CATEGORIES = ["supermarket", "retail", "office", "industrial", "hospital", "university"]  # all categories in poi_osm_bw
+POI_CATEGORIES = ["supermarket", "retail", "office", "industrial", "hospital", "university"]  # base destination features
 ROAD_LENGTH_M = 1000  # major-road length within 1 km (decided)
 MAX_DISTANCE_M = 20_000  # distances are capped here (beyond it "far" carries no more information; assumed)
 LINE_SAMPLE_M = 25  # lines are sampled every 25 m for distances and lengths (error at most ~12 m; assumed)
 COMPETITION_RADII_M = [500, 1000, 5000]  # next door / local / wider market (decided)
 SUBSTATION_COUNT_M = 5000  # substations counted within 5 km (grid feature, requested 9 Dec 2026)
 HV_LINE_MIN_KV = 110  # "high-voltage line" = power line with max voltage >= 110 kV
+# Optional feature groups (added 21 Dec 2026, v1 §4 "to download / re-extract"). Each is used by the model only when
+# listed in EXTRA_FEATURE_GROUPS; src/check_new_features.py compares the model with and without each group
+# (docs/results/new_features_check.md). Local roads were tested and dropped (no gain, redundant with residents).
+# Census: ownership rate left out (rank correlation 0.91 with house_share_1km, decided 21 Dec 2026)
+CENSUS_COLUMNS = ["age_mean", "share_65plus", "share_under18", "household_size", "living_space_pp", "rent_sqm"]
+EXTRA_POI_CATEGORIES = ["rail_station", "park_ride", "leisure", "tourism", "fuel", "food"]  # in poi_osm_bw, 500 m counts
+DISTANCE_POI_CATEGORIES = ["food", "leisure", "tourism", "office", "retail", "supermarket", "industrial", "rail_station"]
+# First two switched on 21 Dec 2026 (new_features_check.md), distances 23 Dec 2026 (model_comparison.md)
+EXTRA_FEATURE_GROUPS = ["census", "destinations_extra", "destination_distances"]
 CANDIDATE_AGE_DAYS = 365  # candidates are scored at a fixed mature age of 1 year (v1 §4, decided)
 CELL_PARKING_DEFAULT = "surface"  # site attributes for 500 m cells (explicit defaults, v1 §9)
 CELL_FEE_DEFAULT = "no"
@@ -91,27 +101,44 @@ N_FOLDS = 5  # outer folds (decided)
 N_REPEATS = 5  # repeated block partitions (decided)
 INNER_FOLDS = 3  # inner tuning folds, also 2 km blocks (assumed; keeps one training run under ~30 min)
 N_TREES = 300  # trees per forest; more trees never hurt, only cost time, so the number is fixed (assumed)
-TUNE_TREES = 150  # trees inside the inner tuning folds (ranks the grid the same, half the time; assumed)
-PARAM_GRID = {"max_features": [0.33, 0.6], "min_samples_leaf": [2, 5, 10, 20]}  # small tuning grid (v1 §5); 5 was the edge of [5, 20]
-MONOTONE_COMPETITION = True  # NO EFFECT, documentation only: the constraint is set per variant in VARIANTS (v2 §4, decided 9 Dec 2026)
-# Model variants compared in cross-validation (v2 §8 competition check; v1 §10 sample weights by sqrt(valid days)).
-# The tuned parameters of the main variant are reused by the others (keeps one run under ~30 min).
-# Each other variant differs from the main one in one setting only, so each comparison isolates one choice:
-# main vs unconstrained_weighted = the monotone constraint, main vs monotone = the sample weights.
-VARIANTS = {
-    "monotone_weighted": {"monotone": True, "weighted": True},
-    "unconstrained_weighted": {"monotone": False, "weighted": True},
-    "monotone": {"monotone": True, "weighted": False},
+TUNE_CONFIGS = 12  # settings tried per learner and training part: the whole grid, or a random draw from it (more brought no gain)
+MODEL_GRIDS = {  # settings per learner: rf = random forest, extra = extra trees, hist = histogram gradient boosting (comparison only)
+    "rf": {"max_features": [0.33, 0.6], "min_samples_leaf": [2, 5, 10, 20]},
+    "extra": {"max_features": [0.33, 0.6, 1.0], "min_samples_leaf": [2, 5, 10, 20]},
+    "hist": {"learning_rate": [0.03, 0.06], "max_iter": [150, 300], "max_leaf_nodes": [8, 16], "min_samples_leaf": [20, 50],
+             "l2_regularization": [1, 10], "max_features": [0.3, 0.6]},
 }
-# Main variant, feeds the app. Sample weights sqrt(valid days) decided 9 Dec 2026: a site's mean occupancy is measured
-# more reliably the more days it has, so long-observed sites count more (the square root keeps them from dominating)
-MAIN_VARIANT = "monotone_weighted"
-NEW_SITE_CUT = "2026-07-01"  # combined new-site + later-months test (v1 §8, decided)
+MODEL_JOBS = max(1, (os.cpu_count() or 2) - 2)  # folds trained at the same time
+MONOTONE_COMPETITION = True  # NO EFFECT, documentation only: the constraint is set per variant in VARIANTS (v2 §4, decided 9 Dec 2026)
+# Model variants (src/demand_model.py): the mean of the listed parts. The first feeds the app (chosen in
+# docs/results/model_comparison.md); the second differs only by the missing competition constraint (competition check,
+# reuses the tuned settings of the first); the third is the model used until 23 Dec 2026, kept for comparison.
+# All are fitted with sample weights sqrt(valid days), decided 9 Dec 2026.
+_EXTRA_TREES = [{"learner": "extra", "per_class": True, "target": "sqrt"}]  # one model per class, square-root scale
+VARIANTS = {
+    "extra_trees": {"parts": _EXTRA_TREES, "monotone": True},
+    "extra_trees_unconstrained": {"parts": _EXTRA_TREES, "monotone": False},
+    "random_forest": {"parts": [{"learner": "rf"}], "monotone": True},
+}
+MAIN_VARIANT = "extra_trees"
+# Usage that is not public demand, left out of the training sites. RERUN: python src/run_pipeline.py --rebuild --from prepare
+EXCLUDED_OPERATORS = ["deer GmbH"]  # mixed with car sharing: shared cars stay plugged in between trips (deer-mobility.de, 23 Dec 2026)
+# Since the change-only feed (14 Aug 2026) an idle station writes no rows and its status ends after 72 hours, so quiet days
+# went missing (30 % after two idle days, 1 % before). Such gaps are counted as idle days; a gap must start idle and end with
+# the station back in the feed. Effect: mean usage of normal chargers -6 %, ranking almost unchanged.
+DELTA_FIRST_DAY = "2026-08-15"  # first full day of the change-only feed
+IDLE_GAP_DAYS = 14  # longest gap filled (assumed)
+IDLE_GAP_MIN_FEED = 0.8  # days with fewer valid stations than this share of the usual number are outages, never filled (assumed)
+STUCK_DAYS = 3  # this many days in a row charging without any new session = status stuck, days not used (assumed)
+# Moved from 1 Jul to 5 Oct 2026 with the data up to 20 Dec 2026. The model comparison leaves its test sites out, but earlier
+# choices did not (docs/results/model_comparison.md): the test is new in time, not a first look at these sites.
+NEW_SITE_CUT = "2026-10-05"  # combined new-site + later-months test (v1 §8)
 NEW_SITE_TRAIN_OPENED_BEFORE = "2025-01-01"
 NEW_SITE_TEST_OPENED_FROM = "2025-01-01"
 # Evaluation (src/evaluate.py). RERUN: python src/run_pipeline.py --only evaluate   (~1 min; reports only, the page is unchanged)
 TOP_SHARE = 0.20  # "top" sites for the AUC metric (v1 §8, decided)
 TOP_K = [50, 100]  # lift and precision at k per class (assumed)
+BOOTSTRAP_DRAWS = 1000  # resamples for the 95 % ranges of the new-site test (src/evaluate.py); RERUN: --only evaluate
 KNN_K = 5  # kNN baseline (v1 §8, decided)
 HOME_CHARGING_RATE = 0.9  # NO EFFECT here: the supply-gap baseline uses nachfrage_luecke_500m_bw.json, whose rate is set in src/extract.py (v1 §8)
 

@@ -1,7 +1,7 @@
 # Deployment: hosting the app on a server with automatic data refresh
 
 The recommender page (`app/`), the data explorer (`explorer/`) and the concept mock-up (`mockup/`) run on one rented
-Linux server (a virtual private server) in Docker containers. Every two months the server downloads the newest data on
+Linux server (a virtual private server) in Docker containers. Every month the server downloads the newest data on
 its own, scores the candidate sites again with the trained model, checks the result, replaces the data in the
 database and on the website, and deletes the old files. Nobody has to be logged in for this.
 
@@ -11,10 +11,10 @@ Overview as a PDF with diagrams: `docs/deployment_workflow.pdf` (built by `pytho
 
 | Container | Image | What it does |
 |---|---|---|
-| `web` | Caddy (web server) | Serves the pages and the data files of the release that is online; gets a certificate for a secure connection (HTTPS) automatically when a domain is set; passes the pages' error reports to `errorlog` |
-| `scheduler` | this project (`Dockerfile`) | Imports the team's data on the first start, then runs `src/refresh.py` about every two months |
-| `errorlog` | this project | `src/serve.py`: writes the pages' error reports to `logs/error.log` |
-| `db` | Postgres 17 | Holds every data file as a table (`src/load_database.py`); reachable only from the server itself |
+| `web` | Caddy (web server) | Serves the pages and the data files of the release that is online; gets a certificate for a secure connection (HTTPS) automatically when a domain is set; passes `/api/` and the pages' error reports to `api` |
+| `scheduler` | this project (`Dockerfile`) | Imports the team's data on the first start, then runs `src/refresh.py` about every month |
+| `api` | this project | `src/api.py` (Flask, run by Gunicorn): results from the database as JSON under `/api/`, and the pages' error reports to `logs/error.log` |
+| `db` | Postgres 17 | Holds the refreshed data files as tables (`src/load_database.py --website`); reachable only from the server itself |
 
 Data lives in Docker volumes, so code updates never touch it: `ev-data` (releases, static inputs, status),
 `ev-logs`, `pgdata` (database), `caddy-data` (certificates).
@@ -25,7 +25,7 @@ Data lives in Docker volumes, so code updates never touch it: `ev-data` (release
                   web (Caddy, ports 80/443)
         /app/  /explorer/  /mockup/    /data/processed/*.json   /status.json   /log-error
            |                                  |                      |              |
-     code checkout                ev-data volume: current -> releases/<newest>     errorlog (serve.py)
+     code checkout                ev-data volume: current -> releases/<newest>     api (Flask)
                                               ^
                     scheduler (src/refresh.py) writes releases, switches "current", loads db (Postgres)
 ```
@@ -38,7 +38,8 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
 - A new release is built next to the one that is online; visitors never see half-finished files.
 - Only when every check passes is the link switched, in a single step.
 - The database is replaced the same way: the new tables are loaded into a separate schema (`ev_staging`) and swapped
-  in with one transaction (`load_database.py --replace-all`). Readers see the complete old or the complete new data.
+  in with one transaction (`load_database.py --website`). Tables that are not part of a refresh (operators, mock-up,
+  daily occupancy) are left alone. Readers see the complete old or the complete new data.
 - After a successful refresh the downloaded raw files and all but the newest two releases are deleted
   (`KEEP_RELEASES`). The previous release stays for a rollback.
 - Every download is tried four times and saved only when complete (`src/download.py`). If MobiData BW or OpenStreetMap
@@ -54,7 +55,7 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
 
 ## What is refreshed and what stays fixed
 
-| Data | Refreshed every two months? | Why |
+| Data | Refreshed every month? | Why |
 |---|---|---|
 | Charging register (Bundesnetzagentur) | Yes, when a newer file is published | The newest `Ladesaeulenregister_<date>.csv` is found on the official download page; existing stations lower the predictions of nearby candidates |
 | Supply gap layer | Yes, with the register | Uses the register |
@@ -63,7 +64,7 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
 | Candidates, 500 m cells, their features, predictions, sizing, page files | Yes, rebuilt | They depend on the refreshed inputs |
 | Boundaries, Zensus 2022, electric car share, income, traffic counts | No | Published once or yearly; kept in `static-raw` |
 | **Training data**: daily occupancy, hourly profile, virtual sites, history snapshot | **No** | Built from the ~44 GB weekly history on a team computer (`src/extract_occupancy.py`, `src/extract_profile.py`) |
-| **Trained model**: `model/rf_*.joblib`, `model_meta.json`, training table, cross-validation results, `validation.json` | **No** (by default) | See below |
+| **Trained model**: `model/model_*.joblib`, `model_meta.json`, training table, cross-validation results, `validation.json` | **No** (by default) | See below |
 
 ### Why the trained model is kept
 
@@ -160,6 +161,29 @@ ssh -L 5432:localhost:5432 root@<server>
 To load the refreshed data into the team's Neon database instead, set `DATABASE_URL` in `.env` to its connection
 string and run `docker compose up -d`.
 
+## Web interface (`src/api.py`)
+
+Read-only results from the database as JSON. The map does not need it: it reads the release files, so it keeps working
+when the database is down.
+
+| Address | Answer |
+|---|---|
+| `/api/health` | Is the service up? With `?database=1` it also asks the database (not used for the regular check: it would keep a free Neon database awake and use up its monthly hours) |
+| `/api/release` | Data release in the database, rows per table |
+| `/api/districts` | The 44 districts with their number of candidate sites |
+| `/api/candidates?district=08416&type=DC&min_occupancy=0.1&limit=100&offset=0` | Candidate sites, highest predicted occupancy first; every filter is optional |
+| `/api/candidates/<id>` | One candidate site |
+| `/api/stations?bbox=west,south,east,north&min_kw=50` | Existing charging stations |
+
+At most 1,000 rows per answer. Answers are kept in memory for five minutes, because the free Neon database sleeps when
+unused and is far away (United States). Run it on a computer with `python src/api.py` (packages:
+`deploy/requirements-server.txt`; the connection string comes from `DATABASE_URL` or `.env.local`).
+
+The database does not grow with every update: the new tables replace the old ones. Only while an update runs do both
+exist. An update that fails or would exceed `MAX_DATABASE_MB` removes its unfinished copy.
+
+Update the database by hand (what the refresh does): `python src/load_database.py --website --release <name>`.
+
 ## Code updates
 
 `deploy/update.sh` pulls the newest code and rebuilds the containers; the data volumes stay. The GitHub workflow
@@ -186,7 +210,8 @@ rebuild is finished.
 | `POSTGRES_PASSWORD` | random | Password of the database container |
 | `DATABASE_URL` | the database container | Other Postgres database to load (for example Neon) |
 | `LOAD_DATABASE` | `true` | `false` = no database load |
-| `REFRESH_INTERVAL_DAYS` | `61` | Age of the release after which it is refreshed |
+| `MAX_DATABASE_MB` | `900` | A database load stops above this size and the old data stays (the free Neon plan ends at 1 GB); `0` = no limit |
+| `REFRESH_INTERVAL_DAYS` | `30` | Age of the release after which it is refreshed |
 | `REFRESH_HOUR` | `3` | Local hour at which a due refresh starts |
 | `KEEP_RELEASES` | `2` | Releases kept on disk |
 | `RETRAIN_MODEL` | `false` | Retrain at every refresh (gated) |

@@ -1,4 +1,4 @@
-# The hosted EV charging app: web server, scheduled data refresh, error log endpoint and database.
+# The hosted EV charging app: web server, web interface (Flask), scheduled data refresh and database.
 # Start:   docker compose up -d --build        Status: docker compose exec scheduler python src/refresh.py status
 # Settings in .env (copy deploy/.env.example). Guide: docs/deployment.md
 name: ev-charging
@@ -30,7 +30,7 @@ services:
       - ev-data:/srv/ev-data:ro
       - caddy-data:/data # certificates
       - caddy-config:/config
-    depends_on: [errorlog]
+    depends_on: [api]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
       interval: 30s
@@ -40,12 +40,19 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "5" }
 
-  # Receives the pages' error reports and appends them to logs/error.log (src/serve.py)
-  errorlog:
+  # Web interface to the results in the database, and the pages' error reports (src/api.py)
+  api:
     <<: *app
-    command: ["python", "src/serve.py", "8000"]
+    command: ["gunicorn", "--chdir", "src", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "4", "api:app"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://ev:${POSTGRES_PASSWORD}@db:5432/ev}
     volumes:
       - ev-logs:/opt/project/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health', timeout=20)"]
+      interval: 60s
+      timeout: 25s
+      retries: 3
 
   # Imports the team's data on the first start (./seed), then refreshes every REFRESH_INTERVAL_DAYS (src/refresh.py)
   scheduler:
