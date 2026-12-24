@@ -5,11 +5,13 @@ EV charging station placement for Baden-Württemberg: Python pipeline (data → 
 ## Commands
 
 ```bash
-python src/run_pipeline.py                              # all steps; a step skips outputs that already exist
-python src/run_pipeline.py --rebuild --from analyze     # recompute from a step (deletes its outputs, asks first; --yes skips)
-python src/analyze.py --quick                           # model smoke test (1 repeat, 2 folds)
-python -m pytest tests                                  # all tests; one file: python -m pytest tests/test_features.py
-python src/serve.py                                     # recommender http://localhost:8000/app/, explorer /explorer/
+pip install -r requirements.txt
+python src/run_pipeline.py     # All steps in order (extract -> prepare -> analyze -> evaluate -> validate -> predict -> optimize -> app_data)
+python src/run_pipeline.py --rebuild --from optimize   # recompute from a step (asks before deleting its outputs; --yes skips)
+python src/extract.py          # Download raw data (if missing) and generate processed files (skips if output exists)
+python src/serve.py            # Recommender at http://localhost:8000/app/, data explorer at /explorer/ (logs frontend errors to logs/error.log)
+python -m pytest tests         # Tests (features consistency, metrics, diagnostics, optimizer incl. JavaScript agreement via node)
+docker compose up -d --build   # Hosted stack (web, scheduler, api, db); refresh every month via src/refresh.py (docs/deployment.md)
 ```
 
 Order: extract → prepare → analyze → evaluate → validate → predict → optimize → app_data. Hosted stack: `docs/deployment.md`.

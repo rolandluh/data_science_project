@@ -26,7 +26,18 @@ jobs:
         run: docker build -t ev-charging-app:ci .
       - name: Run the tests inside the image
         # tests/test_features.py needs the real data/processed files, which are not in git; it runs on team computers
-        run: docker run --rm ev-charging-app:ci python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_features.py
+        # tests/test_api.py replaces tables, so it gets its own empty database that exists only for this run
+        run: |
+          docker network create ci
+          docker run -d --name test-db --network ci -e POSTGRES_PASSWORD=test postgres:17-alpine
+          timeout 60 sh -c 'until docker exec test-db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+          docker run --rm --network ci -e TEST_DATABASE_URL=postgresql://postgres:test@test-db:5432/postgres \
+            ev-charging-app:ci python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_features.py
+      - name: Start the web interface the way the server does
+        run: |
+          docker run -d --name api --network ci -e DATABASE_URL=postgresql://postgres:test@test-db:5432/postgres \
+            ev-charging-app:ci gunicorn --chdir src --bind 0.0.0.0:8000 api:app
+          timeout 60 sh -c 'until docker exec api python -c "import urllib.request as u; print(u.urlopen(\"http://127.0.0.1:8000/api/health\").read())"; do sleep 1; done'
       - name: Check docker-compose.yml
         run: |
           cp deploy/.env.example .env
