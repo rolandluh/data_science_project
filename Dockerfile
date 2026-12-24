@@ -11,6 +11,11 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /opt/project
 
+# osmium (OpenStreetMap step of src/extract.py) needs this system library on ARM servers; the slim image lacks it
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libexpat1 \
+    && rm -rf /var/lib/apt/lists/*
+
 # Packages first, so code changes do not reinstall them. scikit-learn is pinned in requirements.txt: the saved
 # random forests must be loaded with the version they were trained with (src/release_checks.py checks this).
 COPY requirements.txt deploy/requirements-server.txt ./
