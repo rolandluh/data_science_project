@@ -5,7 +5,10 @@
 import "./js/errorlog.js";
 import { byId, escapeHtml, num, classIndex, storage } from "./js/util.js";
 import { loadJSON, toast } from "./js/status.js";
-import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM } from "./js/optimizer.js";
+import { initTour } from "./js/tour.js";
+import { downloadValuation } from "./js/dcf.js";
+import { openValuation } from "./js/valuation.js";
+import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM, servedPerYear } from "./js/optimizer.js";
 
 const DATA = "../data/processed/app/";
 const LOAD_ID = Date.now();
@@ -65,15 +68,30 @@ systemDark.addEventListener("change", () => {
   if (!root.dataset.theme) themeChanged();
 });
 
+const drawerOpen = () => document.body.classList.contains("sidebar-open") || document.body.classList.contains("results-open");
+// The map behind an open drawer cannot be reached with the keyboard (drawers exist only on small screens)
+function syncInert() {
+  document.querySelector(".map-wrap").inert = drawerOpen() && getComputedStyle(byId("sidebar-toggle")).display !== "none";
+}
+window.addEventListener("resize", syncInert);
+
 function drawer(bodyClass, toggleId, closeId) {
   const button = byId(toggleId);
   const set = (open) => {
     document.body.classList.toggle(bodyClass, open);
     button.setAttribute("aria-expanded", String(open));
-    byId("scrim").hidden = !(document.body.classList.contains("sidebar-open") || document.body.classList.contains("results-open"));
+    byId("scrim").hidden = !drawerOpen();
+    syncInert();
   };
-  button.addEventListener("click", () => set(!document.body.classList.contains(bodyClass)));
-  byId(closeId).addEventListener("click", () => set(false));
+  button.addEventListener("click", () => {
+    const open = !document.body.classList.contains(bodyClass);
+    set(open);
+    if (open) byId(closeId).focus({ preventScroll: true });
+  });
+  byId(closeId).addEventListener("click", () => {
+    set(false);
+    button.focus();
+  });
   byId("scrim").addEventListener("click", () => set(false));
   return set;
 }
@@ -86,6 +104,7 @@ const setResults = drawer("results-open", "results-toggle", "results-close");
 let explain = {};
 const popover = byId("popover");
 let popoverOwner = null;
+const infoButton = (key) => `<button class="info" type="button" data-info="${key}" aria-label="About: ${escapeHtml(explain[key]?.title || key)}">i</button>`;
 
 function closePopover() {
   popover.hidden = true;
@@ -117,6 +136,7 @@ function openPopover(button) {
   if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 8);
   popover.style.left = `${left}px`;
   popover.style.top = `${top}px`;
+  popover.focus({ preventScroll: true });
 }
 
 document.addEventListener("click", (event) => {
@@ -136,12 +156,22 @@ document.addEventListener("keydown", (event) => {
     const owner = popoverOwner;
     closePopover();
     if (owner) owner.focus();
-  } else {
+  } else if (document.querySelector(".map-wrap").classList.contains("popup-open") && !drawerOpen()) {
+    const inside = document.activeElement.closest(".leaflet-popup");
+    map.closePopup();
+    if (inside) byId("map").focus({ preventScroll: true });
+  } else if (drawerOpen()) {
+    const toggle = byId(document.body.classList.contains("sidebar-open") ? "sidebar-toggle" : "results-toggle");
     setSidebar(false);
     setResults(false);
+    toggle.focus();
   }
 });
-byId("popover-close").addEventListener("click", closePopover);
+byId("popover-close").addEventListener("click", () => {
+  const owner = popoverOwner;
+  closePopover();
+  if (owner) owner.focus();
+});
 
 // ---------------------------------------------------------------------------
 // Map
@@ -290,6 +320,15 @@ function prepareFactors() {
   SLOTS = { AC: hourSlots(D.sizing, "AC"), DC: hourSlots(D.sizing, "DC") };
 }
 
+// Spelling without special letters: "Tübingen", "Tuebingen" and "Tubingen" are the same
+const foldName = (text) => text.trim().toLowerCase().replace(/ß/g, "ss").replace(/ä|ae/g, "a").replace(/ö|oe/g, "o").replace(/ü|ue/g, "u");
+
+function findPlace(text) {
+  const query = foldName(text);
+  const all = [...places.values()];
+  return places.get(text.trim().toLowerCase()) || all.find((p) => foldName(p.label) === query) || all.find((p) => foldName(p.label).startsWith(query));
+}
+
 function preparePlaces() {
   const { columns, rows } = D.places;
   const col = Object.fromEntries(columns.map((name, i) => [name, i]));
@@ -311,6 +350,7 @@ function preparePlaces() {
 const state = {
   areaMode: null, // "radius" | "kreis"
   center: null, // [lat, lon]
+  centerLabel: "", // town name of the centre, empty after a map click
   radiusKm: null,
   kreise: new Set(),
   charger: null, // "ac" | "dc" | "both"
@@ -327,6 +367,7 @@ const state = {
   overrides: new Map(), // candidate id -> points
   tab: "AC",
   active: null, // selected pick id
+  edited: null, // last change of the number of points: { id, before }, for the note when the site leaves the list
   fitPending: false, // zoom to the area after the next run
 };
 
@@ -408,6 +449,7 @@ function buildKreisList() {
     if (!chip) return;
     state.kreise.delete(Number(chip.dataset.kreis));
     kreiseChanged();
+    (document.querySelector("#kreis-chips .chip") || list.querySelector("input")).focus({ preventScroll: true });
   });
 }
 
@@ -424,7 +466,9 @@ function kreiseChanged() {
 
 function setCenter(latlng, label) {
   state.center = latlng;
-  byId("place").value = label || "";
+  state.centerLabel = label || "";
+  byId("place").value = state.centerLabel;
+  byId("place-error").hidden = true;
   state.fitPending = true;
   schedule();
 }
@@ -512,11 +556,17 @@ function initInputs() {
     state.fitPending = true;
   }));
   byId("place").addEventListener("change", (event) => {
-    const query = event.target.value.trim().toLowerCase();
-    if (!query) return;
-    const place = places.get(query) || [...places.values()].find((p) => p.label.toLowerCase().startsWith(query));
-    if (place) setCenter(place.latlng, place.label);
-    else toast(`No Baden-Württemberg town called "${event.target.value}". Pick one from the list or click the map.`, "info");
+    const text = event.target.value.trim();
+    if (!text) return;
+    const place = findPlace(text);
+    if (place) {
+      setCenter(place.latlng, place.label);
+      return;
+    }
+    // The old results stay, so the field must not show the unknown name
+    event.target.value = state.centerLabel;
+    byId("place-error").textContent = `"${text}" is not a town in Baden-Württemberg.${state.center ? ` The map still shows ${state.centerLabel || "your last centre"}.` : ""} Choose one from the list or click the map.`;
+    byId("place-error").hidden = false;
   });
   document.querySelectorAll('input[name="picks-tab"]').forEach((input) => input.addEventListener("change", () => {
     state.tab = radioValue("picks-tab");
@@ -600,19 +650,25 @@ function styleKreise() {
   });
 }
 
+const calmMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const flight = () => (calmMotion.matches ? { animate: false } : { duration: 0.6 });
+
 function fitArea() {
   if (state.areaMode === "radius" && state.center) {
-    if (state.radiusKm > 0) map.flyToBounds(L.latLng(state.center).toBounds(state.radiusKm * 2000), { padding: [30, 30], duration: 0.6 });
-    else map.flyTo(state.center, Math.max(map.getZoom(), 11), { duration: 0.6 });
+    if (state.radiusKm > 0) map.flyToBounds(L.latLng(state.center).toBounds(state.radiusKm * 2000), { padding: [30, 30], ...flight() });
+    else map.flyTo(state.center, Math.max(map.getZoom(), 11), flight());
   } else if (state.areaMode === "kreis" && state.kreise.size && kreiseLayer) {
     const bounds = L.latLngBounds([]);
     kreiseLayer.eachLayer((layer) => state.kreise.has(layer.feature.properties.index) && bounds.extend(layer.getBounds()));
-    if (bounds.isValid()) map.flyToBounds(bounds, { padding: [30, 30], duration: 0.6 });
+    if (bounds.isValid()) map.flyToBounds(bounds, { padding: [30, 30], ...flight() });
   }
 }
 
+// A click beside an open popup only closes it (Leaflet does that on "preclick") and must not move the search area
+let closesPopup = false;
+map.on("preclick", () => { closesPopup = document.querySelector(".map-wrap").classList.contains("popup-open"); });
 map.on("click", (event) => {
-  if (!D) return;
+  if (!D || closesPopup) return;
   const { lat, lng } = event.latlng;
   if (state.areaMode === "radius") {
     setCenter([lat, lng], "");
@@ -754,6 +810,7 @@ function run() {
   const cacheKey = `${state.areaMode}|${state.center}|${state.radiusKm}|${[...state.kreise]}`;
   if (cacheKey !== lastCacheKey) {
     lastCacheKey = cacheKey;
+    state.edited = null;
     curveCache.clear(); // the served-curve cache holds only the candidates of the current area
   }
   results = ready ? { AC: optimize("AC", inArea), DC: optimize("DC", inArea) } : { AC: null, DC: null };
@@ -764,6 +821,7 @@ function run() {
   renderPicks();
   renderResults();
   renderLegend();
+  announceResult();
   if (state.fitPending && areaComplete()) {
     state.fitPending = false;
     fitArea();
@@ -777,6 +835,16 @@ function run() {
   byId("override-reset").disabled = state.overrides.size === 0;
   byId("timing").textContent = ready
     ? `Optimizer ran in ${num(elapsed, 0)} ms over ${num(results.AC.inArea + results.DC.inArea)} candidates in the area. Usage model: ${escapeHtml(modelMeta.variant || "?")}, trained ${escapeHtml(modelMeta.trained || "?")}.` : "";
+}
+
+// One short sentence for screen readers, once typing has paused
+let statusTimer = null;
+function announceResult() {
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => {
+    byId("result-status").textContent = ready ? activeTypes().map((type) =>
+      `${type}: ${results[type].picks.length} recommended sites for ${euro(results[type].used)}.`).join(" ") : "";
+  }, 1000);
 }
 
 function renderStart(steps) {
@@ -800,13 +868,23 @@ function gemName(i) {
   return D.candidates.gemeinden[C.gem[i]].name;
 }
 
+// Parking types of OpenStreetMap and MobiData BW in plain words
+const PARKING_NAMES = {
+  surface: "open-air car park", street_side: "roadside parking", lane: "roadside parking", layby: "lay-by", rooftop: "rooftop car park",
+  underground: "underground car park", "multi-storey": "multi-storey car park", on_kerb: "roadside parking", half_on_kerb: "roadside parking",
+};
+
 function parkingLabel(pick) {
   const parking = C.rows[pick.i][C.col.parking];
-  return parking ? parking.replace(/[_-]/g, " ") : "parking";
+  return PARKING_NAMES[parking] || (parking ? `car park (${parking.replace(/[_-]/g, " ")})` : "car park");
 }
 
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// "Laupheim, open-air car park, 3.2 km away" (from the centre): tells sites in the same town apart
 function placeLabel(pick) {
-  return `${gemName(pick.i)} · ${parkingLabel(pick)}`;
+  const km = state.areaMode === "radius" && state.center ? map.distance(state.center, [C.lat[pick.i], C.lon[pick.i]]) / 1000 : null;
+  return `${gemName(pick.i)}, ${parkingLabel(pick)}${km === null ? "" : `, ${num(km, 1)} km away`}`;
 }
 
 function nearNote(pick) {
@@ -822,7 +900,9 @@ function nearNote(pick) {
 
 function reasonText(pick) {
   const reason = C.rows[pick.i][C.col.dc_reason];
-  return pick.type === "DC" ? `DC: ${reason}` : "AC: no motorway, primary road or supermarket nearby";
+  const m = D.candidates.meta.dc_rule_m;
+  return pick.type === "DC" ? `DC: ${reason} nearby`
+    : `AC: no motorway within ${m.motorway} m, primary road within ${m.primary_road} m or supermarket within ${m.supermarket} m`;
 }
 
 const paybackText = (years) => (years === null ? "not within the lifetime" : `${num(years, 1)} yr`);
@@ -841,7 +921,7 @@ function lifetimeTable(pick) {
   const years = [...new Set([0, 2030 - BASE_YEAR - 1, 2035 - BASE_YEAR - 1, L - 1])].filter((t) => t >= 0 && t < L).sort((a, b) => a - b);
   const cell = (t) => e.curves[t * K + pick.points];
   return `<table class="demand-table">
-      <caption>Demand over the lifetime <button class="info" type="button" data-info="demand_years">i</button></caption>
+      <caption>Demand over the lifetime ${infoButton("demand_years")}</caption>
       <thead><tr><th></th>${years.map((t) => `<th scope="col">${calendarYear(t + 1)}</th>`).join("")}</tr></thead>
       <tbody>
         <tr><th scope="row">Arriving point-h / day</th>${years.map((t) => `<td>${num(C.demand[pick.i] * e.g[t], 1)}</td>`).join("")}</tr>
@@ -854,7 +934,7 @@ function pairTable(pick) {
   if (!pick.pairs.length) return "";
   const last = pick.years;
   return `<table class="demand-table pair-table">
-      <caption>Why ${pick.points} points <button class="info" type="button" data-info="pairs">i</button></caption>
+      <caption>Why ${pick.points} points ${infoButton("pairs")}</caption>
       <thead><tr><th scope="col">Points</th><th scope="col">Rescued h / day<br>${calendarYear(1)} → ${calendarYear(last)}</th><th scope="col">Value / cost over the lifetime</th><th scope="col">Pays?</th></tr></thead>
       <tbody>${pick.pairs.map((p) => `<tr class="${p.k <= pick.points ? "is-built" : ""}"><th scope="row">${p.k - 1}–${p.k}</th>
         <td>${num(p.rescued1, 1)} → ${num(p.rescuedL, 1)}</td><td>${euro(p.value)} / ${euro(p.cost)}</td><td>${p.pays ? "yes" : "no"}</td></tr>`).join("")}</tbody></table>`;
@@ -872,29 +952,77 @@ function pickInfoHtml(pick) {
   const ceiling = pick.sat
     ? '<p class="hint flush warn-note">Near the ceiling: the prediction is almost full at 2 points, so the arriving demand is capped and the size may be too small.</p>' : "";
   const reasons = lowReasons(pick.i);
-  return `${nearNote(pick)}
+  const answer = pick.near ? "" : `<p class="pick-answer">Expected to earn <b>${euro(pick.npv)}</b> more than it costs over ${pick.years} years, before tax. ${pick.payback === null
+    ? "The investment is not paid back within that time." : `The ${euro(pick.investment)} investment is paid back after about ${num(pick.payback, 1)} years.`} Sites are ranked by profit per euro invested.</p>`;
+  return `${nearNote(pick)}${answer}
     <div class="points-cue">${pointIcons(pick)}<span><b>${pick.points}</b> charging points now${pick.override ? ' <span class="hint-inline">(your override)</span>' : ""}${plan ? ` <span class="hint-inline">· ${plan}</span>` : ""}
-      <button class="info" type="button" data-info="points">i</button></span></div>
+      ${infoButton("points")}</span></div>
+    <p class="dcf-row"><button class="btn-ghost small strong" type="button" data-valuation="${pick.id}">Show valuation</button>
+      <button class="btn-ghost small" type="button" data-dcf="${pick.id}">Excel</button>
+      ${infoButton("dcf")}</p>
     <dl class="pick-facts">
-      <dt>Lifetime profit <button class="info" type="button" data-info="lifetime_profit">i</button></dt><dd><b>${euro(pick.npv)}</b> <span class="hint-inline">over ${pick.years} years, discounted; ${euro(pick.profit)} per year on average</span></dd>
-      <dt>Investment <button class="info" type="button" data-info="site_cost">i</button></dt><dd>${euro(pick.investment)}</dd>
+      <dt>Lifetime profit ${infoButton("lifetime_profit")}</dt><dd><b>${euro(pick.npv)}</b> <span class="hint-inline">over ${pick.years} years, in today's money</span></dd>
+      <dt>Investment ${infoButton("site_cost")}</dt><dd>${euro(pick.investment)}</dd>
       <dt>Payback</dt><dd>${paybackText(pick.payback)}</dd>
-      <dt>Arriving demand <button class="info" type="button" data-info="demand">i</button></dt><dd>${num(pick.demand, 1)} point-hours per day in ${calendarYear(1)}</dd>
+      <dt>Usage</dt><dd>${num(pick.hoursPerPoint, 1)} hours per point per day in ${calendarYear(1)}</dd>
+      <dt>Nearby</dt><dd>${num(row[C.col.residents_1km])} residents within 1 km · ${num(row[C.col.destinations_500m])} destinations within 500 m</dd>
+      <dt>Nearest existing station</dt><dd>${num(row[C.col.station_m] / 1000, 2)} km</dd>
+    </dl>
+    ${ceiling}${capped}
+    ${reasons.length ? `<div class="pick-flags"><span class="tag-low">Low confidence</span> ${escapeHtml(reasons.join("; "))} ${infoButton("confidence")}</div>` : ""}
+    <details class="pick-calc"><summary>Show the calculation</summary>
+    <dl class="pick-facts">
+      <dt>Arriving demand ${infoButton("demand")}</dt><dd>${num(pick.demand, 1)} point-hours per day in ${calendarYear(1)}</dd>
       <dt>Served</dt><dd>${num(pick.served, 1)} point-hours per day (${num(pick.hoursPerPoint, 1)} h per point); ${num(pick.turnAway * 100, 0)} % turned away</dd>
       <dt>Energy</dt><dd>${num(pick.kwhPerDay, 0)} kWh per day in ${calendarYear(1)}</dd>
       <dt>Sales / energy cost</dt><dd>${euro(pick.sales)} / ${euro(pick.energyCost)} in ${calendarYear(1)}</dd>
       <dt>Running cost</dt><dd>${euro(pick.running)} per year</dd>
     </dl>
-    ${ceiling}${capped}${pairTable(pick)}${lifetimeTable(pick)}
-    <p class="hint flush">Estimates from the cost table (notes and concepts/charging_cost_table.md) and the Erlang sizing (optimizer_v1 §4); the predicted usage comes from the usage model.</p>
+    ${pairTable(pick)}${lifetimeTable(pick)}
+    <p class="hint flush">Estimates: costs and prices from the project's cost table, usage from the usage model.</p>
     <dl class="pick-facts">
-      <dt>Type <button class="info" type="button" data-info="dc_reason">i</button></dt><dd>${escapeHtml(reasonText(pick))}</dd>
-      <dt>Nearby</dt><dd>${num(row[C.col.residents_1km])} residents within 1 km · ${num(row[C.col.destinations_500m])} destinations within 500 m</dd>
-      <dt>Nearest existing station</dt><dd>${num(row[C.col.station_m] / 1000, 2)} km</dd>
-      <dt>Nearest station with usage data <button class="info" type="button" data-info="nearest_station">i</button></dt><dd>${num(row[C.col.feed_m] / 1000, 1)} km</dd>
-    </dl>
-    ${reasons.length ? `<div class="pick-flags"><span class="tag-low">Low confidence</span> ${escapeHtml(reasons.join("; "))} <button class="info" type="button" data-info="confidence">i</button></div>` : ""}`;
+      <dt>Type ${infoButton("dc_reason")}</dt><dd>${escapeHtml(reasonText(pick))}</dd>
+      <dt>Nearest station with usage data ${infoButton("nearest_station")}</dt><dd>${num(row[C.col.feed_m] / 1000, 1)} km</dd>
+    </dl></details>`;
 }
+
+// What the valuation (js/dcf.js) needs to know about one site: current cost settings, demand growth and points
+function valuationSite(id) {
+  const i = C.byId.get(id);
+  const type = TYPES[C.type[i]];
+  const s = settingsFor(type, 0);
+  const pick = candidateEntry(i, type, s);
+  const e = curvesFor(candidateInput(i), s);
+  const served = Array.from({ length: pick.years }, (_, t) => e.curves[t * (e.nTop + 1) + pick.points]);
+  const years = e.g.length;
+  return {
+    demandGrowth: e.g[years - 1] ** (1 / years) - 1, // average per year of the page's demand scenario for this site
+    servedAt: (rate) => servedPerYear(C.demand[i], pick.points, years, rate, s.slots),
+    id, type, place: gemName(i), kreis: kreisName(i), parking: parkingLabel(pick), lat: C.lat[i], lon: C.lon[i],
+    points: pick.points, served, cost: s.cost, pageNpv: pick.npv, warnings: lowReasons(i), trained: modelMeta.trained,
+  };
+}
+
+async function exportValuation(button) {
+  button.disabled = true;
+  try {
+    const name = await downloadValuation(valuationSite(Number(button.dataset.dcf)));
+    toast(`Excel file ${name} downloaded. Change the yellow cells on the Inputs sheet.`, "info");
+  } catch (error) {
+    console.error("Excel valuation failed", error);
+    toast(`The Excel file could not be created: ${error.message}.`);
+  } finally {
+    button.disabled = false;
+  }
+}
+// Capture: the map popup keeps its clicks to itself, and a click inside a list row would close the row
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-dcf], [data-valuation]");
+  if (!button) return;
+  event.stopPropagation();
+  if (button.dataset.valuation) openValuation(valuationSite(Number(button.dataset.valuation)));
+  else exportValuation(button);
+}, true);
 
 // Popup: facts on the left, Google Street View on the right (same keyless embed as app/js/streetview.js)
 function popupContent(pick, rank) {
@@ -902,11 +1030,11 @@ function popupContent(pick, rank) {
   const box = document.createElement("div");
   box.className = "sv-bubble pick-bubble";
   box.innerHTML = `<div class="sv-info pick-info">
-      <p class="eyebrow">${pick.near ? `${pick.type} · not proposed` : `${pick.type} pick #${rank + 1}`} · ${escapeHtml(gemName(pick.i))}, ${escapeHtml(kreisName(pick.i))}</p>
-      <p class="popup-title">${escapeHtml(parkingLabel(pick))}</p>
+      <p class="eyebrow">${pick.near ? `${pick.type} · not proposed` : `${pick.type} site #${rank + 1}`}</p>
+      <p class="popup-title">${escapeHtml(capital(parkingLabel(pick)))} in ${escapeHtml(gemName(pick.i))}${gemName(pick.i) === kreisName(pick.i) ? "" : ` (${escapeHtml(kreisName(pick.i))})`}</p>
       ${pickInfoHtml(pick)}
       <p class="sv-links"><a href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${ll}" target="_blank" rel="noopener noreferrer">Street View in Google Maps ↗</a>
-        <button class="info" type="button" data-info="streetview">i</button></p>
+        ${infoButton("streetview")}</p>
     </div>`;
   const iframe = document.createElement("iframe");
   iframe.title = "Google Street View";
@@ -915,8 +1043,9 @@ function popupContent(pick, rank) {
   iframe.loading = "lazy";
   iframe.src = `https://www.google.com/maps?layer=c&cbll=${ll}&cbp=12,0,0,0,0&output=svembed`;
   box.appendChild(iframe);
-  const { width, stacked } = popupLayout();
+  const { width, height, stacked } = popupLayout();
   box.style.width = `${width}px`;
+  box.style.setProperty("--popup-height", `${height}px`);
   if (!stacked) iframe.style.width = `${width - 280}px`;
   return box;
 }
@@ -924,7 +1053,8 @@ function popupContent(pick, rank) {
 // Popup size follows the map area: info and Street View side by side when there is room, stacked otherwise
 function popupLayout() {
   const width = Math.max(260, Math.min(780, map.getSize().x - 60));
-  return { width, stacked: width < 600 };
+  const height = Math.max(240, Math.min(680, map.getSize().y - 80)); // leaves room for the tip and the map edge
+  return { width, height, stacked: width < 600 };
 }
 
 function popupOptions() {
@@ -979,7 +1109,32 @@ function renderPicks() {
   });
 }
 
+// The list is rebuilt on every change; the keyboard focus goes back to the same row or field afterwards
 function renderResults() {
+  const focused = document.activeElement.closest("#picks [data-id], #near [data-id]");
+  const id = focused?.dataset.id;
+  const inPoints = Boolean(document.activeElement.dataset.points);
+  renderResultLists();
+  if (!id || focused.isConnected) return;
+  const row = document.querySelector(`#picks [data-id="${id}"], #near [data-id="${id}"]`);
+  const target = row && ((inPoints && row.querySelector("[data-points]")) || row.querySelector(".pick-main") || row);
+  if (target) target.focus({ preventScroll: true });
+}
+
+// Says why a site is gone after its number of points was changed, with a way back
+function removedNote() {
+  const { id, before } = state.edited || {};
+  if (id === undefined || !state.overrides.has(id)) return "";
+  const i = C.byId.get(id);
+  const type = TYPES[C.type[i]];
+  if (type !== state.tab || !activeTypes().includes(type) || results[type].picks.some((p) => p.id === id)) return "";
+  const pick = candidateEntry(i, type, settingsFor(type, 0));
+  const why = pick.npv > 0 ? "it no longer fits the budget or the distance to better sites" : `it would lose ${euro(-pick.npv)} over ${pick.years} years`;
+  return `<li class="picks-note" role="status">The ${escapeHtml(parkingLabel(pick))} in ${escapeHtml(gemName(i))} left the list: with ${pick.points} points ${why}.
+    <button class="btn-ghost small" type="button" data-undo="${id}" data-before="${before ?? ""}">Undo</button></li>`;
+}
+
+function renderResultLists() {
   if (!ready) {
     byId("picks").innerHTML = "";
     return;
@@ -1000,6 +1155,7 @@ function renderResults() {
       <div class="summary-sub">Lifetime profit <b>${euro(lifetime)}</b> · on average <b>${euro(profit)}</b> per year</div>
       <div class="summary-sub">Profitable candidates in the area: <b>${num(res.profitable)}</b> of ${num(res.inArea)}</div>
       ${res.nearExisting > 0 ? `<div class="summary-sub">Not eligible: ${num(res.nearExisting)} candidates within ${num(state.existing[type])} m of an existing ${type} station</div>` : ""}
+      ${res.skippedSpacing > 0 ? `<div class="summary-sub">Left out: ${num(res.skippedSpacing)} profitable sites closer than ${num(state.spacing[type])} m to a better one (change under Advanced)</div>` : ""}
       ${res.inArea === 0 ? `<div class="summary-sub">No eligible ${type} candidates in the area.</div>` :
         res.profitable === 0 ? `<div class="summary-sub warn-note">No site in this area is profitable with the current cost settings.</div>` : ""}
     </div>`;
@@ -1013,28 +1169,36 @@ function renderResults() {
   renderNear(res);
   if (!res || !res.picks.length) {
     const why = !res || !activeTypes().includes(state.tab) ? `${state.tab} is not selected.` :
-      res.inArea === 0 ? `No ${state.tab} candidates in the area.` :
-        res.profitable === 0 ? "No site in this area is profitable with the current cost settings." :
-          `The ${state.tab} budget (${euro(res.budget)}) is smaller than the investment of the best profitable site.`;
-    list.innerHTML = `<li class="picks-empty">No picks. ${why}</li>`;
+      res.inArea === 0 ? `There are no ${state.tab} candidates in this area. Try a larger area.` :
+        res.profitable === 0 ? "No site in this area is profitable with these prices and costs. Try a larger area, or change prices and costs under Budget, Detailed." :
+          `The cheapest profitable ${state.tab} site needs ${euro(res.cheapest)}, the budget is ${euro(res.budget)}. Raise the budget.`;
+    list.innerHTML = `${removedNote()}<li class="picks-empty">No recommended sites. ${why}</li>`;
     return;
   }
   const more = res.picks.length - RANKED_LIMIT;
-  list.innerHTML = res.picks.slice(0, RANKED_LIMIT).map((pick, rank) => `
+  list.innerHTML = removedNote() + res.picks.slice(0, RANKED_LIMIT).map((pick, rank) => `
     <li class="pick ${pick.type.toLowerCase()}${state.active === pick.id ? " is-active" : ""}" data-id="${pick.id}">
       <div class="pick-main" role="button" tabindex="0" aria-expanded="${state.active === pick.id}">
         <span class="pick-rank">${rank + 1}</span>
         <span class="pick-what">
-          <span class="pick-hours">${pick.hoursPerPoint.toFixed(1)} h</span>
-          ${pick.low ? '<span class="tag-low" title="Low confidence">low conf.</span>' : ""}
-          <span class="pick-where">${escapeHtml(placeLabel(pick))}<br>lifetime ${euro(pick.npv)} · ${euro(pick.profit)} / yr · payback ${paybackText(pick.payback)}</span>
+          <span class="pick-value"><span class="pick-hours">${euro(pick.npv)}</span>
+          ${pick.low ? '<span class="tag-low" title="Low confidence">low conf.</span>' : ""}</span>
+          <span class="pick-where">${escapeHtml(placeLabel(pick))}<br>Paid back: ${paybackText(pick.payback)}, usage: ${pick.hoursPerPoint.toFixed(1)} h per point a day</span>
         </span>
         <span class="pick-points"><input type="number" min="1" max="40" step="1" value="${pick.points}" class="${pick.override ? "is-override" : ""}" aria-label="Points at pick ${rank + 1}" data-points="${pick.id}"></span>
         <span class="pick-cost">${euro(pick.investment)}</span>
       </div>
-      ${state.active === pick.id ? `<div class="pick-detail">${pickInfoHtml(pick)}</div>` : ""}
+      ${state.active === pick.id ? `<div class="pick-detail">${SHOW_ON_MAP}${pickInfoHtml(pick)}</div>` : ""}
     </li>`).join("") + (more > 0 ? `<li class="picks-empty">+ ${num(more)} more ${state.tab} sites (shown as dots on the map; click one for details).</li>` : "");
 }
+
+// Small screens only: the results drawer covers the map
+const SHOW_ON_MAP = '<button class="btn-ghost small only-compact" type="button" data-show-map>Show on map</button>';
+byId("results").addEventListener("click", (event) => {
+  if (!event.target.closest("[data-show-map]")) return;
+  setResults(false);
+  byId("map").focus({ preventScroll: true });
+});
 
 function renderNear(res) {
   const box = byId("near");
@@ -1044,16 +1208,16 @@ function renderNear(res) {
     box.innerHTML = "";
     return;
   }
-  box.innerHTML = `<h3 class="near-title">Close to profitable, not proposed <button class="info" type="button" data-info="near_profitable">i</button></h3>
+  box.innerHTML = `<h3 class="near-title">Close to profitable, not proposed ${infoButton("near_profitable")}</h3>
     <p class="hint flush">Best site of each municipality in the area without a ${res.type} pick.</p>
     <ol class="near-list">${near.map((pick) => `
-      <li class="near-item${state.active === pick.id ? " is-active" : ""}" data-id="${pick.id}" role="button" tabindex="0">
+      <li class="near-item${state.active === pick.id ? " is-active" : ""}" data-id="${pick.id}" role="button" tabindex="0" aria-expanded="${state.active === pick.id}">
         <span class="near-town">${escapeHtml(gemName(pick.i))}${pick.low ? ' <span class="tag-low" title="Low confidence">low conf.</span>' : ""}</span>
         <span class="near-gap">${pick.npv > 0 ? "profitable, blocked by spacing or budget"
           : Number.isFinite(pick.neededPerPoint) ? `${num(pick.hoursPerPoint, 1)} of ${num(pick.neededPerPoint, 1)} h needed · ${num(pick.shortfall * 100, 0)} % short` : "price below energy cost"}</span>
         <span class="near-profit">${euro(pick.npv)} lifetime</span>
       </li>
-      ${state.active === pick.id ? `<li class="pick-detail near-detail">${pickInfoHtml(pick)}</li>` : ""}`).join("")}</ol>`;
+      ${state.active === pick.id ? `<li class="pick-detail near-detail">${SHOW_ON_MAP}${pickInfoHtml(pick)}</li>` : ""}`).join("")}</ol>`;
 }
 
 byId("near").addEventListener("click", (event) => {
@@ -1069,7 +1233,17 @@ byId("near").addEventListener("keydown", (event) => {
 });
 
 byId("picks").addEventListener("click", (event) => {
-  if (event.target.closest("input, [data-info]")) return;
+  const undo = event.target.closest("[data-undo]");
+  if (undo) {
+    const id = Number(undo.dataset.undo);
+    if (undo.dataset.before) state.overrides.set(id, Number(undo.dataset.before));
+    else state.overrides.delete(id);
+    state.edited = null;
+    state.active = id;
+    schedule();
+    return;
+  }
+  if (event.target.closest("input, [data-info], .pick-detail")) return; // a click inside the details keeps them open
   const item = event.target.closest(".pick");
   if (item) selectPick(Number(item.dataset.id), true);
 });
@@ -1084,6 +1258,7 @@ byId("picks").addEventListener("change", (event) => {
   if (!input) return;
   const id = Number(input.dataset.points);
   const value = Math.round(Number(input.value));
+  state.edited = { id, before: state.overrides.get(id) };
   if (Number.isFinite(value) && value >= 1) state.overrides.set(id, Math.min(value, 40));
   else state.overrides.delete(id);
   state.active = id;
@@ -1098,16 +1273,23 @@ function selectPick(id, fly) {
   renderResults();
   if (fly) renderPicks(); // markers are only rebuilt from the list, so a marker click keeps its popup open
   if (pick && state.active === id) {
-    if (fly) map.flyTo([C.lat[pick.i], C.lon[pick.i]], Math.max(map.getZoom(), 16), { duration: 0.6 });
+    if (fly) map.flyTo([C.lat[pick.i], C.lon[pick.i]], Math.max(map.getZoom(), 16), flight());
     const marker = markers.get(id);
-    if (marker && fly) setTimeout(() => marker.openPopup(), 650);
+    if (marker && fly) setTimeout(() => marker.openPopup(), calmMotion.matches ? 0 : 650);
     const row = byId("picks").querySelector(`[data-id="${id}"]`) || byId("near").querySelector(`[data-id="${id}"]`);
     if (row) row.scrollIntoView({ block: "nearest" });
   }
 }
 
-map.on("popupopen", () => document.querySelector(".map-wrap").classList.add("popup-open"));
-map.on("popupclose", () => document.querySelector(".map-wrap").classList.remove("popup-open"));
+map.on("popupopen", (event) => {
+  document.querySelector(".map-wrap").classList.add("popup-open");
+  // A site popup is tall: without this the map moves back inside its limits and cuts off the top of the popup
+  if (event.popup.options.className?.includes("pick-popup")) map.setMaxBounds(null);
+});
+map.on("popupclose", () => {
+  document.querySelector(".map-wrap").classList.remove("popup-open");
+  if (!map.options.maxBounds) map.setMaxBounds(viewBounds);
+});
 map.on("resize", () => {
   limitZoom();
   if (ready) renderPicks();
@@ -1246,12 +1428,17 @@ function applyLayers() {
 
 function renderLegend() {
   const blocks = [];
-  if (ready) {
+  const picks = ready ? TYPES.flatMap((type) => results[type].picks) : [];
+  const near = ready ? TYPES.flatMap((type) => results[type].near) : [];
+  if (picks.length || near.length) {
+    const has = (type) => picks.some((p) => p.type === type);
+    const example = has("AC") || !picks.length ? "ac" : "dc";
     blocks.push(`<div class="legend-block"><p class="legend-title">Recommended sites</p><ul>
-      <li><span class="pick-marker ac legend-marker">1</span>AC pick (number = rank)</li>
-      <li><span class="pick-marker dc legend-marker">1</span>DC pick (number = rank)</li>
-      <li><span class="pick-pts legend-pts">4</span>Charging points at the site</li>
-      <li><span class="pick-marker ac low legend-marker">1</span>Low confidence (dashed outline)</li></ul></div>`);
+      ${has("AC") ? '<li><span class="pick-marker ac legend-marker">1</span>AC site (number = rank)</li>' : ""}
+      ${has("DC") ? '<li><span class="pick-marker dc legend-marker">1</span>DC site (number = rank)</li>' : ""}
+      ${picks.length ? '<li><span class="pick-pts legend-pts">4</span>Charging points at the site</li>' : ""}
+      ${picks.some((p) => p.low) ? `<li><span class="pick-marker ${example} low legend-marker">1</span>Low confidence (dashed outline)</li>` : ""}
+      ${near.length ? `<li><span class="near-marker ${near[0].type.toLowerCase()} legend-marker">?</span>Close to profitable, not recommended</li>` : ""}</ul></div>`);
   }
   if (byId("layer-usage").checked) {
     blocks.push(`<div class="legend-block"><p class="legend-title">Expected usage, typical ${radioValue("usage-type") === "occ_dc" ? "DC" : "AC"} station</p>
@@ -1262,7 +1449,8 @@ function renderLegend() {
   if (byId("layer-candidates").checked) {
     const text = !areaComplete() ? "Candidates: set an area first" :
       `Candidates: ${num(candidatesLayer.total || 0)}${candidatesLayer.total > candidatesLayer.drawn ? ` (first ${num(candidatesLayer.drawn)} shown)` : ""}`;
-    blocks.push(`<div class="legend-block"><p class="legend-title">${text}</p></div>`);
+    blocks.push(`<div class="legend-block"><p class="legend-title">${text}</p>${areaComplete() ? `<ul>${(activeTypes().length ? activeTypes() : TYPES).map((type) =>
+      `<li><span class="swatch dot" style="background:var(--${type.toLowerCase()})"></span>${type} candidate</li>`).join("")}</ul>` : ""}</div>`);
   }
   if (byId("layer-overused").checked) {
     blocks.push('<div class="legend-block"><ul><li><span class="swatch dot" style="background:#dc2626"></span>Overused station (usage data)</li></ul></div>');
@@ -1321,6 +1509,7 @@ async function start() {
     await loadContext();
     applyLayers();
     run();
+    initTour({ state, map, missingInputs, activeTypes, setSidebar, setResults, fitArea, budgets: D.defaults.budget_eur });
   } catch (error) {
     console.error("App failed to start", error);
     fatal(`The data could not be read (${escapeHtml(error.message)}). The files may be outdated or incomplete; regenerate them:`);
