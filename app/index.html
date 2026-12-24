@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>EV charging site recommender – Baden-Württemberg</title>
   <meta name="color-scheme" content="light dark">
   <script>
@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="mobile.css">
 </head>
 <body>
   <a class="skip-link" href="#map">Skip to map</a>
@@ -264,6 +265,22 @@
       </div>
     </aside>
   </div>
+
+  <!-- Phones only (mobile.css) -->
+  <nav class="tabbar" aria-label="Views">
+    <button type="button" data-tab="sidebar-open" aria-controls="sidebar">
+      <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg></span>Inputs
+    </button>
+    <button type="button" data-tab="" class="is-current" aria-current="true" aria-controls="map">
+      <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-6 2v14l6-2 6 2 6-2V4l-6 2-6-2ZM9 4v14M15 6v14"/></svg></span>Map
+    </button>
+    <button type="button" data-tab="layers-open">
+      <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 13l9 5 9-5"/></svg></span>Layers
+    </button>
+    <button type="button" data-tab="results-open" aria-controls="results">
+      <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span id="tab-badge" class="tab-badge"></span></span>Results
+    </button>
+  </nav>
 
   <!-- Info popover (texts from explain.json) -->
   <div id="popover" class="popover" role="dialog" aria-modal="false" aria-labelledby="popover-title" hidden>

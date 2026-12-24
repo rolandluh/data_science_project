@@ -1,0 +1,246 @@
+/* Phone layout (up to 640 px wide): tab bar at the bottom, full-width panels, larger touch targets.
+   Loaded after style.css and app.css. The tab bar is switched in app.js ("Theme, drawers"). */
+.tabbar {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .workspace {
+    overflow: clip; /* hidden would still let scrollIntoView() push the page towards a closed panel */
+  }
+}
+
+@media (max-width: 640px) {
+  body {
+    height: 100dvh; /* follows the browser's address bar as it slides in and out */
+  }
+
+  /* The tab bar replaces the buttons that open and close the panels */
+  .only-compact {
+    display: none;
+  }
+
+  .topbar {
+    padding: 0 12px;
+  }
+
+  .brand {
+    min-width: 0;
+  }
+
+  .brand-text {
+    display: block;
+    min-width: 0;
+  }
+
+  .brand-text h1,
+  .brand-text p {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .brand-text h1 {
+    font-size: 15px;
+  }
+
+  /* Tab bar */
+  .tabbar {
+    position: relative;
+    z-index: 1200;
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(4, 1fr);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+  }
+
+  .tabbar button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: 56px;
+    padding: 0;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-3);
+    background: none;
+    border: 0;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  .tabbar button.is-current {
+    color: var(--accent);
+  }
+
+  .tabbar button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -4px;
+  }
+
+  .tabbar svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .tab-icon {
+    position: relative;
+    display: block;
+    height: 22px;
+  }
+
+  .tab-badge {
+    position: absolute;
+    top: -5px;
+    left: 15px;
+    min-width: 17px;
+    padding: 0 4px;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 17px;
+    text-align: center;
+    color: #ffffff;
+    background: #047857;
+    border-radius: 9px;
+  }
+
+  .tab-badge:empty {
+    display: none;
+  }
+
+  /* Inputs and results fill the space between title bar and tab bar */
+  .sidebar,
+  .results {
+    width: 100%;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .sidebar-foot {
+    display: none;
+  }
+
+  /* Layers and legend open from the tab bar, so the map stays free */
+  .layer-card,
+  .mock-legend {
+    display: none;
+  }
+
+  .layers-open .layer-card {
+    display: block;
+    right: 8px;
+    width: auto;
+  }
+
+  .layers-open .mock-legend:not(:empty) {
+    display: block;
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 45%;
+    overflow-y: auto;
+  }
+
+  .layers-open .leaflet-bottom {
+    visibility: hidden; /* zoom buttons would lie behind the legend */
+  }
+
+  /* Touch targets; 16 px text keeps iPhones from zooming into a field */
+  .sidebar input[type="text"],
+  .sidebar input[type="number"],
+  .pick-points input {
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .segmented span {
+    padding-top: 9px;
+    padding-bottom: 9px;
+  }
+
+  .segmented .planned {
+    display: table;
+    margin: 2px auto 0;
+  }
+
+  .layer-row.compact {
+    padding: 9px 8px;
+  }
+
+  .kreis-list {
+    max-height: 240px;
+  }
+
+  .kreis-list label {
+    min-height: 40px;
+  }
+
+  .info-pill {
+    height: 34px;
+  }
+
+  button.info {
+    position: relative;
+  }
+
+  /* Larger area to tap, same look */
+  button.info::after {
+    position: absolute;
+    inset: -11px;
+    content: "";
+  }
+
+  /* Results: nothing is cut off */
+  .col-head,
+  .pick-main {
+    grid-template-columns: 30px minmax(0, 1fr) 62px 80px;
+  }
+
+  .pick-where {
+    overflow: visible;
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  /* Info texts sit above the tab bar instead of next to the small button */
+  .popover {
+    top: auto !important;
+    right: 12px;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    left: 12px !important;
+    width: auto;
+    max-height: 60dvh;
+    overflow-y: auto;
+  }
+
+  /* Site popup: facts scroll on top, the whole Street View picture stays visible below */
+  .pick-popup .leaflet-popup-content {
+    max-height: none;
+  }
+
+  .pick-popup.stacked .sv-info {
+    max-height: 32dvh;
+  }
+
+  .pick-popup.stacked .sv-bubble iframe {
+    flex: none;
+    height: 170px;
+  }
+
+  .leaflet-control-zoom a {
+    width: 40px !important;
+    height: 40px !important;
+    line-height: 40px !important;
+  }
+}

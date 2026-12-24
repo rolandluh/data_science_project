@@ -65,12 +65,33 @@ systemDark.addEventListener("change", () => {
   if (!root.dataset.theme) themeChanged();
 });
 
+// Tab bar on phones (mobile.css): one view at a time; data-tab is the body class of the view, "" is the map
+const tabs = [...document.querySelectorAll("[data-tab]")];
+const phone = matchMedia("(max-width: 640px)");
+function markTab() {
+  const open = tabs.find((tab) => tab.dataset.tab && document.body.classList.contains(tab.dataset.tab));
+  tabs.forEach((tab) => {
+    const current = tab === (open || tabs.find((other) => !other.dataset.tab));
+    tab.classList.toggle("is-current", current);
+    tab.setAttribute("aria-current", String(current));
+  });
+}
+function showTab(view) {
+  setSidebar(view === "sidebar-open");
+  setResults(view === "results-open");
+  document.body.classList.toggle("layers-open", view === "layers-open");
+  markTab();
+}
+tabs.forEach((tab) => tab.addEventListener("click", () => showTab(tab.dataset.tab)));
+phone.addEventListener("change", () => showTab("")); // turning the phone or resizing starts at the map
+
 function drawer(bodyClass, toggleId, closeId) {
   const button = byId(toggleId);
   const set = (open) => {
     document.body.classList.toggle(bodyClass, open);
     button.setAttribute("aria-expanded", String(open));
     byId("scrim").hidden = !(document.body.classList.contains("sidebar-open") || document.body.classList.contains("results-open"));
+    markTab();
   };
   button.addEventListener("click", () => set(!document.body.classList.contains(bodyClass)));
   byId(closeId).addEventListener("click", () => set(false));
@@ -1008,6 +1029,7 @@ function renderResults() {
   TYPES.forEach((type) => {
     byId(`tab-count-${type}`).textContent = results[type] ? results[type].picks.length : 0;
   });
+  byId("tab-badge").textContent = TYPES.reduce((sum, type) => sum + (results[type] ? results[type].picks.length : 0), 0) || "";
   const res = results[state.tab];
   const list = byId("picks");
   renderNear(res);
@@ -1098,11 +1120,12 @@ function selectPick(id, fly) {
   renderResults();
   if (fly) renderPicks(); // markers are only rebuilt from the list, so a marker click keeps its popup open
   if (pick && state.active === id) {
+    if (fly && phone.matches) showTab(""); // the list covers the map on phones
     if (fly) map.flyTo([C.lat[pick.i], C.lon[pick.i]], Math.max(map.getZoom(), 16), { duration: 0.6 });
     const marker = markers.get(id);
     if (marker && fly) setTimeout(() => marker.openPopup(), 650);
     const row = byId("picks").querySelector(`[data-id="${id}"]`) || byId("near").querySelector(`[data-id="${id}"]`);
-    if (row) row.scrollIntoView({ block: "nearest" });
+    if (row && !phone.matches) row.scrollIntoView({ block: "nearest" }); // on phones the list is closed now
   }
 }
 
