@@ -616,8 +616,9 @@ def unhandled_files(processed: Path, found: list[Source]) -> list[Path]:
     return [path for path in sorted(processed.rglob("*")) if path.is_file() and path.resolve() not in known]
 
 
-# Never copied: the weekly history (~44 GB), the quick test models, and files that are not tables
-SKIPPED_PATTERNS = ("historie_parquet/*", "model/quick/*")
+# Never copied: the weekly history (~44 GB), the quick test models, copies for the browser (src/page_files.py), and files
+# that are not tables
+SKIPPED_PATTERNS = ("historie_parquet/*", "model/quick/*", "app/borders.geojson", "*.gz")
 TABLE_SUFFIXES = (".parquet", ".geojson", ".json")
 # used_by for tables found automatically, by the folder of their file
 GENERIC_USED_BY = {"app": "recommender page (app/)", "model": "model pipeline (src/prepare.py ... src/optimize.py)",

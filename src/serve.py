@@ -30,6 +30,12 @@ class Handler(SimpleHTTPRequestHandler):
         if any(part.startswith(".") or "~" in part for part in parts):  # "~": short Windows names such as ENV~1.LOC
             self.send_error(404)
             return None
+        # Python answers "not changed" whenever the browser's copy is newer. With two copies of the project (another
+        # branch in its own folder) on the same address, the page of the other folder stays visible. Only the same date counts.
+        path = Path(self.translate_path(self.path))
+        path = path / "index.html" if path.is_dir() else path
+        if path.is_file() and self.headers.get("If-Modified-Since") != self.date_time_string(path.stat().st_mtime):
+            del self.headers["If-Modified-Since"]
         return super().send_head()
 
     def do_POST(self):

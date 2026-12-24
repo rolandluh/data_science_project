@@ -202,6 +202,11 @@ trained model. If the rebuild fails, the current results stay online, the failur
 the next code change. When `DATA_VERSION` in `app/app.js` changes, the page shows a message instead of the map until the
 rebuild is finished.
 
+**Loading time:** the browser keeps the data files and only asks whether they changed. `src/page_files.py` writes a small
+border file and a compressed `.gz` copy of every file the pages read, before a release goes online; the web server sends
+these copies instead of compressing the files again for every visitor. For a release that is already online, the scheduler
+adds missing copies at its next check (when it starts, then every 15 minutes). The results are not computed again.
+
 ## Settings (`.env`, template `deploy/.env.example`)
 
 | Setting | Default | Meaning |

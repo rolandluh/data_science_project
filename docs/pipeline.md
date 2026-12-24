@@ -46,6 +46,7 @@ Every tunable value lives in `src/params.py`; each block there names the rerun c
 | `predict.py` | `candidate_predictions.parquet`, `cell_predictions.parquet` | Occupancy at 2 points, operator averaged over the training mix, low-confidence flag |
 | `optimize.py` | `docs/results/economic_sensitivity.md`, `model/sensitivity.json` | Erlang marginal-pair sizing over the lifetime (10 years, net present value, demand growth by the 2030 / 2035 Kreis factors from `future_demand_now_bw.xlsx`, flat rate without it) and greedy selection; Python mirror of `app/js/optimizer.js` (keep both identical; `tests/test_optimize.py` checks); sensitivity of picks to cost values and growth |
 | `app_data.py` | `data/processed/app/*.json` | Browser files; `APP_DATA_VERSION` must match `DATA_VERSION` in `app/app.js` (contract in `app/README.md`) |
+| `page_files.py` | `data/processed/app/borders.geojson` | Outlines the page draws: 44 districts and Baden-Württemberg from `kreise_bw.geojson` and `laender.geojson`, rounded to 4 decimals (at most about 7 m); without it the page reads the two large files. On the server also a `.gz` copy of every file the pages read |
 
 ## Historic data notes
 

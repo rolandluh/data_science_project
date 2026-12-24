@@ -44,6 +44,7 @@ STEPS = [
      [M / "candidate_predictions.parquet", M / "cell_predictions.parquet"]),
     ("optimize", "optimize.py", "Erlang sizing and sensitivity of the picks -> docs/results/economic_sensitivity.md", []),
     ("app_data", "app_data.py", "browser data for the page -> data/processed/app/", [A / "*.json"]),
+    ("page_files", "page_files.py", "small border file for the page -> data/processed/app/borders.geojson", [A / "borders.geojson"]),
 ]
 NAMES = [s[0] for s in STEPS]
 
