@@ -1043,8 +1043,9 @@ function popupContent(pick, rank) {
   iframe.loading = "lazy";
   iframe.src = `https://www.google.com/maps?layer=c&cbll=${ll}&cbp=12,0,0,0,0&output=svembed`;
   box.appendChild(iframe);
-  const { width, stacked } = popupLayout();
+  const { width, height, stacked } = popupLayout();
   box.style.width = `${width}px`;
+  box.style.setProperty("--popup-height", `${height}px`);
   if (!stacked) iframe.style.width = `${width - 280}px`;
   return box;
 }
@@ -1052,7 +1053,8 @@ function popupContent(pick, rank) {
 // Popup size follows the map area: info and Street View side by side when there is room, stacked otherwise
 function popupLayout() {
   const width = Math.max(260, Math.min(780, map.getSize().x - 60));
-  return { width, stacked: width < 600 };
+  const height = Math.max(240, Math.min(680, map.getSize().y - 80)); // leaves room for the tip and the map edge
+  return { width, height, stacked: width < 600 };
 }
 
 function popupOptions() {
@@ -1279,8 +1281,15 @@ function selectPick(id, fly) {
   }
 }
 
-map.on("popupopen", () => document.querySelector(".map-wrap").classList.add("popup-open"));
-map.on("popupclose", () => document.querySelector(".map-wrap").classList.remove("popup-open"));
+map.on("popupopen", (event) => {
+  document.querySelector(".map-wrap").classList.add("popup-open");
+  // A site popup is tall: without this the map moves back inside its limits and cuts off the top of the popup
+  if (event.popup.options.className?.includes("pick-popup")) map.setMaxBounds(null);
+});
+map.on("popupclose", () => {
+  document.querySelector(".map-wrap").classList.remove("popup-open");
+  if (!map.options.maxBounds) map.setMaxBounds(viewBounds);
+});
 map.on("resize", () => {
   limitZoom();
   if (ready) renderPicks();

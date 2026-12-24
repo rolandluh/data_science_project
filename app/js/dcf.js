@@ -3,16 +3,17 @@
 // calculation as Excel formulas, with these numbers as the stored results, so previews show values too.
 //
 // The served hours per year come from the page's own model (js/optimizer.js). The file adds what a financial valuation
-// needs on top of it: yearly price and cost increases, inflation, tax and depreciation. With price and cost increases
-// equal to inflation, the value before tax is exactly the page's lifetime profit (real and nominal calculation agree).
+// needs on top of it: inflation, yearly price and cost increases above inflation, tax and depreciation. The increases
+// start at 0 = price and costs rise with inflation only; then the value before tax is exactly the page's lifetime profit
+// (real and nominal calculation agree).
 import { BASE_YEAR, investment } from "./optimizer.js";
 
 // Starting values of the file that the page does not have. Every one is an input cell in the Excel file.
 export const FINANCE = {
   inflation: 0.02, // European Central Bank target
-  priceGrowth: 0.02, // charging price per year; equal to inflation = constant in real terms
-  energyGrowth: 0.02,
-  runningGrowth: 0.02,
+  priceGrowth: 0, // charging price per year on top of inflation; 0 = constant in real terms, as in the page's model
+  energyGrowth: 0,
+  runningGrowth: 0,
   usage: 1, // share of the predicted usage
   residual: 0, // value at the end of the lifetime, share of the investment
   depreciationYears: 10, // tax offices accept 6 to 10 years for public charging stations
@@ -61,16 +62,17 @@ export function valuation(site, fin = FINANCE) {
   const inv = investment(points, cost);
   const rate = (1 + cost.rate) * (1 + fin.inflation) - 1;
   const depreciationYears = Math.min(fin.depreciationYears, L);
+  const rise = (growth, t) => ((1 + fin.inflation) * (1 + growth)) ** t; // inflation and the increase on top of it
   // Every list starts with year 0 (building the site)
   const list = (f) => [0, ...Array.from({ length: L }, (_, i) => f(i + 1))];
   const served = list((t) => site.served[t - 1] * fin.usage);
   const kwh = served.map((h) => h * 365 * cost.delivered_kw);
-  const price = list((t) => (cost.price + cost.quota) * (1 + fin.priceGrowth) ** t);
-  const energyPrice = list((t) => cost.energy * (1 + fin.energyGrowth) ** t);
+  const price = list((t) => (cost.price + cost.quota) * rise(fin.priceGrowth, t));
+  const energyPrice = list((t) => cost.energy * rise(fin.energyGrowth, t));
   const revenue = kwh.map((x, t) => x * price[t]);
   const energy = kwh.map((x, t) => -x * energyPrice[t]);
   const gross = revenue.map((x, t) => x + energy[t]);
-  const running = list((t) => -points * cost.running_eur * (1 + fin.runningGrowth) ** t);
+  const running = list((t) => -points * cost.running_eur * rise(fin.runningGrowth, t));
   const operating = gross.map((x, t) => x + running[t]);
   const residual = list((t) => (t === L ? inv * fin.residual : 0));
   const depreciation = list((t) => (t <= depreciationYears ? -inv / depreciationYears : 0));
@@ -89,7 +91,7 @@ export function valuation(site, fin = FINANCE) {
   const npvBefore = sum(valueBefore);
   const npvAfter = sum(valueAfter);
   // Value after tax of one more euro per kWh (today's price) and of the whole margin between price and energy cost
-  const perPrice = sum(kwh.map((x, t) => x * (1 + fin.priceGrowth) ** t * (1 - taxRate[t]) * discount[t]));
+  const perPrice = sum(kwh.map((x, t) => x * rise(fin.priceGrowth, t) * (1 - taxRate[t]) * discount[t]));
   const perUsage = sum(gross.map((x, t) => x * (1 - taxRate[t]) * discount[t]));
   return {
     L, inv, rate, depreciationYears, served, kwh, price, energyPrice, revenue, energy, gross, running, operating, residual,
@@ -168,9 +170,9 @@ function writeInputs(sheet, site, fin) {
 
   row = 3;
   section("Yearly increases");
-  add("priceGrowth", "Charging price increase per year", fin.priceGrowth, PERCENT, "per year", "Assumption: same as inflation. The free EVI-FAST model uses the same kind of yearly increase.", share);
-  add("energyGrowth", "Energy cost increase per year", fin.energyGrowth, PERCENT, "per year", "Assumption: same as inflation. Raise it to test rising electricity costs.", share);
-  add("runningGrowth", "Running cost increase per year", fin.runningGrowth, PERCENT, "per year", "Assumption: same as inflation (maintenance, service, communication).", share);
+  add("priceGrowth", "Charging price increase above inflation", fin.priceGrowth, PERCENT, "per year", "0% = rises with inflation only, as in the page's model. The free EVI-FAST model uses the same kind of yearly increase.", share);
+  add("energyGrowth", "Energy cost increase above inflation", fin.energyGrowth, PERCENT, "per year", "0% = rises with inflation only. Raise it to test rising electricity costs.", share);
+  add("runningGrowth", "Running cost increase above inflation", fin.runningGrowth, PERCENT, "per year", "0% = rises with inflation only (maintenance, service, communication).", share);
   add("inflation", "Expected inflation", fin.inflation, PERCENT, "per year", "European Central Bank target. The Bundesbank forecast of December 2026 is higher: 3.2% (2027), 2.6% (2028), 2.1% (2029).", share);
 
   section("Revenue");
@@ -200,7 +202,7 @@ function writeInputs(sheet, site, fin) {
 
   section("Discount rate");
   add("realRate", "Discount rate before inflation (real)", cost.rate, PERCENT, "per year", `${page}. 4% is optimistic for a private investor: analysts valued the charging company Fastned with 10.9% (July 2025, includes inflation).`, share);
-  formula("rate", "Discount rate including inflation (nominal)", `(1+${at("realRate")})*(1+${at("inflation")})-1`, v.rate, "0.00%", "per year", "Used for discounting, because the cash flow includes yearly increases.");
+  formula("rate", "Discount rate including inflation (nominal)", `(1+${at("realRate")})*(1+${at("inflation")})-1`, v.rate, "0.00%", "per year", "Used for discounting, because the cash flow includes inflation.");
 
   section("Tax");
   add("depreciationYears", "Depreciation period", v.depreciationYears, NUMBER, "years", `Tax offices accept 6 to 10 years for public charging stations. At most the lifetime (${v.L} years).`,
@@ -241,12 +243,12 @@ function writeWorkbook(ExcelJS, site, fin) {
     ["served", "Served hours per day, all points", "hours", DECIMAL, v.served, (t, r) => `${col(t)}${r.servedPage}*${I.usage}`, { from: 1 }],
     ["perPoint", "Hours per point per day", "hours", DECIMAL, v.served.map((h) => h / site.points), (t, r) => `${col(t)}${r.served}/${I.points}`, { from: 1 }],
     ["kwh", "Energy sold", "kWh", NUMBER, v.kwh, (t, r) => `${col(t)}${r.served}*365*${I.deliveredKw}`, { from: 1 }],
-    ["price", "Charging price and quota", "€ per kWh", EURO_KWH, v.price, (t, r) => `(${I.price}+${I.quota})*(1+${I.priceGrowth})^${col(t)}$${r.t}`, { from: 1 }],
+    ["price", "Charging price and quota", "€ per kWh", EURO_KWH, v.price, (t, r) => `(${I.price}+${I.quota})*((1+${I.inflation})*(1+${I.priceGrowth}))^${col(t)}$${r.t}`, { from: 1 }],
     ["revenue", "Expected revenue", "€", EURO, v.revenue, (t, r) => `${col(t)}${r.kwh}*${col(t)}${r.price}`, { from: 1, bold: true }],
     [null, "Costs"],
-    ["energyPrice", "Energy cost per kWh", "€ per kWh", EURO_KWH, v.energyPrice, (t, r) => `${I.energy}*(1+${I.energyGrowth})^${col(t)}$${r.t}`, { from: 1 }],
+    ["energyPrice", "Energy cost per kWh", "€ per kWh", EURO_KWH, v.energyPrice, (t, r) => `${I.energy}*((1+${I.inflation})*(1+${I.energyGrowth}))^${col(t)}$${r.t}`, { from: 1 }],
     ["energy", "Energy cost", "€", EURO, v.energy, (t, r) => `-${col(t)}${r.kwh}*${col(t)}${r.energyPrice}`, { from: 1 }],
-    ["running", "Running cost", "€", EURO, v.running, (t, r) => `-${I.points}*${I.running}*(1+${I.runningGrowth})^${col(t)}$${r.t}`, { from: 1 }],
+    ["running", "Running cost", "€", EURO, v.running, (t, r) => `-${I.points}*${I.running}*((1+${I.inflation})*(1+${I.runningGrowth}))^${col(t)}$${r.t}`, { from: 1 }],
     ["operating", "Operating profit before depreciation (EBITDA)", "€", EURO, v.operating, (t, r) => `${col(t)}${r.revenue}+${col(t)}${r.energy}+${col(t)}${r.running}`, { from: 1, bold: true, top: true }],
     [null, "Tax"],
     ["residual", "Value at the end of the lifetime", "€", EURO, v.residual, (t, r) => `IF(${col(t)}$${r.t}=${L},${I.investment}*${I.residual},0)`, { from: 1 }],
@@ -320,7 +322,7 @@ function writeWorkbook(ExcelJS, site, fin) {
     ["rate", "Discount rate including inflation", I.rate, v.rate, PERCENT, "The return an investor asks for."],
     ["payback", "Payback after tax", `IF(COUNT(${range("paidBack")})=0,"${NOT_REACHED}",MIN(${range("paidBack")}))`, v.payback ?? NOT_REACHED, DECIMAL, "Years until the investment is earned back."],
     ["discountedPayback", "Payback after tax, discounted", `IF(COUNT(${range("paidBackValue")})=0,"${NOT_REACHED}",MIN(${range("paidBackValue")}))`, v.discountedPayback ?? NOT_REACHED, DECIMAL, "The same, with the discount rate included."],
-    ["breakEvenPrice", "Break-even price today", `IFERROR(IF(SUMPRODUCT(${range("kwh")}*(1+${I.priceGrowth})^${range("t")}*(1-${range("taxRate")})*${range("discount")})>0,${I.price}+${I.quota}-B5/SUMPRODUCT(${range("kwh")}*(1+${I.priceGrowth})^${range("t")}*(1-${range("taxRate")})*${range("discount")}),"${NOT_AVAILABLE}"),"${NOT_AVAILABLE}")`, v.breakEvenPrice ?? NOT_AVAILABLE, EURO_KWH, "Lowest price per kWh (without value-added tax) at which the site pays off."],
+    ["breakEvenPrice", "Break-even price today", `IFERROR(IF(SUMPRODUCT(${range("kwh")}*((1+${I.inflation})*(1+${I.priceGrowth}))^${range("t")}*(1-${range("taxRate")})*${range("discount")})>0,${I.price}+${I.quota}-B5/SUMPRODUCT(${range("kwh")}*((1+${I.inflation})*(1+${I.priceGrowth}))^${range("t")}*(1-${range("taxRate")})*${range("discount")}),"${NOT_AVAILABLE}"),"${NOT_AVAILABLE}")`, v.breakEvenPrice ?? NOT_AVAILABLE, EURO_KWH, "Lowest price per kWh (without value-added tax) at which the site pays off."],
     ["breakEvenUsage", "Break-even usage", `IFERROR(IF(SUMPRODUCT((${range("revenue")}+${range("energy")})*(1-${range("taxRate")})*${range("discount")})>0,${I.usage}*(1-B5/SUMPRODUCT((${range("revenue")}+${range("energy")})*(1-${range("taxRate")})*${range("discount")})),"${NOT_AVAILABLE}"),"${NOT_AVAILABLE}")`, v.breakEvenUsage === null ? NOT_AVAILABLE : fin.usage * v.breakEvenUsage, "0%", "Share of the predicted usage the site needs to pay off."],
     ["decision", "Decision rule", `IF(B5>0,"Pays off: NPV above zero","Does not pay off: NPV zero or below")`, good ? "Pays off: NPV above zero" : "Does not pay off: NPV zero or below", undefined, "Holds only for the inputs in this file."],
   ];
@@ -398,11 +400,11 @@ function writeWorkbook(ExcelJS, site, fin) {
     "Usage compared with the usage in this file", "Discount rate including inflation", null,
     (a, d) => `'Cash flow'!$C$${R.invest}+SUMPRODUCT(((${range("revenue")}+${range("energy")})*${a}*(1-${tax})+${fixedPart})/(1+${d})^${years})`,
     (usage, rate) => run({ usage: fin.usage * usage }, { rate: (1 + rate) / (1 + fin.inflation) - 1 }));
-  table(14, "Yearly increase of price and costs",
+  table(14, "Yearly increase of price and costs above inflation",
     [-0.02, -0.01, 0, 0.01, 0.02].map(step), [-0.01, 0, 0.01, 0.02, 0.03].map(step),
     "Charging price: percentage points more or less per year than in the inputs", "Energy and running cost: points per year", POINTS,
-    (a, d) => `'Cash flow'!$C$${R.invest}+SUMPRODUCT((${range("kwh")}*((${I.price}+${I.quota})*(1+${I.priceGrowth}+${a})^${years}-${I.energy}*(1+${I.energyGrowth}+${d})^${years})*(1-${tax})`
-      + `-${I.points}*${I.running}*(1+${I.runningGrowth}+${d})^${years}*(1-${tax})+${range("residual")}*(1-${tax})-${range("depreciation")}*${tax})*${range("discount")})`,
+    (a, d) => `'Cash flow'!$C$${R.invest}+SUMPRODUCT((${range("kwh")}*((${I.price}+${I.quota})*((1+${I.inflation})*(1+${I.priceGrowth}+${a}))^${years}-${I.energy}*((1+${I.inflation})*(1+${I.energyGrowth}+${d}))^${years})*(1-${tax})`
+      + `-${I.points}*${I.running}*((1+${I.inflation})*(1+${I.runningGrowth}+${d}))^${years}*(1-${tax})+${range("residual")}*(1-${tax})-${range("depreciation")}*${tax})*${range("discount")})`,
     (up, costUp) => run({ priceGrowth: fin.priceGrowth + up, energyGrowth: fin.energyGrowth + costUp, runningGrowth: fin.runningGrowth + costUp }));
   sensitivity.columns = [{ width: 42 }, ...Array.from({ length: 5 }, () => ({ width: 15 }))];
   sensitivity.views = [{ showGridLines: false }];
@@ -414,7 +416,7 @@ function writeWorkbook(ExcelJS, site, fin) {
       "Discounted cash flow: expected cash of every year, divided by (1 + discount rate) for each year of waiting, minus the investment.",
       "The served hours per day come from the page's usage model, the number of charging points and the demand growth. Everything after that is calculated in this file.",
       `Demand growth used: ${site.demandText || "the page's scenario for this site"}.`,
-      `Prices and costs are entered in ${BASE_YEAR} money. The first year of operation (${BASE_YEAR + 1}) already includes one yearly increase.`,
+      `Prices and costs are entered in ${BASE_YEAR} money. The first year of operation (${BASE_YEAR + 1}) already includes one year of inflation and of the increases above it.`,
       "Money is without value-added tax. No loan is included: the value is for the whole site, not for an owner with debt.",
       "Tax = corporate income tax with solidarity surcharge + trade tax. In a year with a loss, the tax is positive, because the operator can use the loss against other profits.",
       "The same discount rate is used before and after tax.",

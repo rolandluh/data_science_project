@@ -9,9 +9,9 @@ import { escapeHtml, num } from "./util.js";
 const SLIDERS = [
   ["usage", "Share of predicted usage", "100 % is what the model predicts.", 40, 150, 5],
   ["demand", "Demand growth per year", "Starts at the average of the page's scenario for this site. Cars that find no free point are not counted.", -5, 20, 0.5],
-  ["priceGrowth", "Charging price increase per year", "", -2, 10, 0.5],
-  ["energyGrowth", "Energy cost increase per year", "", -2, 10, 0.5],
-  ["runningGrowth", "Running cost increase per year", "Maintenance and service.", -2, 10, 0.5],
+  ["priceGrowth", "Charging price increase above inflation", `Per year. 0 % is what the model uses: the price rises only with inflation (${FINANCE.inflation * 100} %). If you raise it, think about raising the energy cost too.`, -2, 10, 0.5],
+  ["energyGrowth", "Energy cost increase above inflation", "Per year. 0 % is what the model uses.", -2, 10, 0.5],
+  ["runningGrowth", "Running cost increase above inflation", "Per year, for maintenance and service. 0 % is what the model uses.", -2, 10, 0.5],
   ["rate", "Return you ask for per year", "Before inflation. A higher value makes the test stricter.", 0, 15, 0.5],
 ];
 

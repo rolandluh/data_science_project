@@ -936,6 +936,14 @@
 
 .pick-popup .leaflet-popup-content {
   width: auto !important;
+  max-height: none; /* the general limit in style.css cut off the end of the facts */
+}
+
+/* Height from popupLayout() in app.js; longer facts scroll inside .sv-info */
+.pick-popup:not(.stacked) .sv-bubble,
+.pick-popup:not(.stacked) .sv-info,
+.pick-popup:not(.stacked) .sv-bubble iframe {
+  height: var(--popup-height, 400px);
 }
 
 .pick-popup .sv-bubble iframe {
@@ -945,19 +953,20 @@
 
 .pick-popup.stacked .sv-bubble {
   flex-direction: column;
-  height: auto;
-  max-height: 70vh;
+  height: var(--popup-height, 70vh);
 }
 
 .pick-popup.stacked .sv-info {
+  flex: 1;
   width: 100%;
   height: auto;
-  max-height: 40vh;
+  min-height: 0;
 }
 
 .pick-popup.stacked .sv-bubble iframe {
+  flex: none;
   width: 100%;
-  height: 220px;
+  height: 30%;
 }
 
 .points-cue {

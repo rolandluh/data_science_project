@@ -32,9 +32,9 @@ def _page_npv(site):
 
 @pytest.mark.parametrize("cls", ["AC", "DC"])
 @pytest.mark.parametrize("inflation", [0.0, 0.02, 0.05])
-def test_value_before_tax_equals_the_page_when_everything_grows_with_inflation(tmp_path, cls, inflation):
-    growth = {k: inflation for k in ("inflation", "priceGrowth", "energyGrowth", "runningGrowth")}
-    site, v = _run(tmp_path, cls, growth)
+def test_value_before_tax_equals_the_page_with_the_default_increases(tmp_path, cls, inflation):
+    """The increases above inflation start at 0, so the valuation agrees with the model at any inflation."""
+    site, v = _run(tmp_path, cls, {"inflation": inflation})
     assert v["npvBefore"] == pytest.approx(_page_npv(site), rel=1e-9)
 
 
@@ -48,7 +48,7 @@ def test_value_after_tax_by_hand(tmp_path):
     total = -inv
     for t in range(1, 11):
         kwh = site["served"][t - 1] * 0.9 * 365 * c["delivered_kw"]
-        cash = kwh * (c["price"] * 1.01 ** t - c["energy"] * 1.04 ** t) - n * c["running_eur"] * 1.03 ** t + (0.1 * inv if t == 10 else 0)
+        cash = kwh * (c["price"] * (1.02 * 1.01) ** t - c["energy"] * (1.02 * 1.04) ** t) - n * c["running_eur"] * (1.02 * 1.03) ** t + (0.1 * inv if t == 10 else 0)
         rate = corporate[t - 1] * 1.055 + 0.035 * 4
         tax = rate * (cash - (inv / 6 if t <= 6 else 0))
         total += (cash - tax) / (1.04 * 1.02) ** t
@@ -61,6 +61,12 @@ def test_rate_of_return_and_break_even_values_give_zero(tmp_path):
     assert (flow / (1 + v["irrAfter"]) ** np.arange(len(flow))).sum() == pytest.approx(0, abs=1e-4)
     assert _run(tmp_path, "DC", price=v["breakEvenPrice"])[1]["npvAfter"] == pytest.approx(0, abs=1e-6)
     assert _run(tmp_path, "DC", {"usage": v["breakEvenUsage"]})[1]["npvAfter"] == pytest.approx(0, abs=1e-6)
+
+
+def test_higher_price_increase_raises_the_value(tmp_path):
+    base, higher = _run(tmp_path, "DC")[1], _run(tmp_path, "DC", {"priceGrowth": 0.02})[1]
+    assert higher["npvAfter"] > base["npvAfter"]
+    assert higher["price"][10] == pytest.approx(base["price"][10] * 1.02 ** 10)
 
 
 def test_higher_cost_increase_lowers_the_value_and_a_bad_site_never_pays_back(tmp_path):

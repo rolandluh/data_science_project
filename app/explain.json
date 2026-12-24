@@ -185,7 +185,7 @@
   },
   "dcf": {
     "title": "Valuation",
-    "text": "Show valuation opens a window that answers whether the site is worth building: value after tax, payback, yearly return, and revenue and costs for every year. Sliders change the usage, the yearly growth of demand, the yearly increase of price and costs, and the return you ask for. Excel downloads the same calculation (discounted cash flow) with live formulas. Before tax and without changes it gives the lifetime profit of this page.",
+    "text": "Show valuation opens a window that answers whether the site is worth building: value after tax, payback, yearly return, and revenue and costs for every year. Sliders change the usage, the yearly growth of demand, the yearly increase of price and costs above inflation (0 % = as in the model), and the return you ask for. Excel downloads the same calculation (discounted cash flow) with live formulas. Before tax and without changes it gives the lifetime profit of this page.",
     "ref": "app/js/dcf.js, app/js/valuation.js; sources on the Notes sheet of the Excel file"
   },
   "lifetime_profit": {
