@@ -3,7 +3,7 @@ Arun, Marko, Roland: Topic: tdb
 
 ## Topic 12: Optimizing the placement of EV charging stations (Baden-Württemberg)
 
-Recommender for new public charging sites. A random forest predicts the usage (occupancy per charging point) of every
+Recommender for new public charging sites. A tree-based model predicts the usage (occupancy per charging point) of every
 public parking site in Baden-Württemberg, the Erlang loss model sizes each site pair by pair over its lifetime (lifetime
 profit with demand growth), and a greedy optimizer picks the most profitable sites per euro within an AC and a DC budget. Everything is shown in an interactive web map.
 
@@ -26,7 +26,7 @@ src/
   run_pipeline.py     Runs all steps below in order
   extract*.py         Download and prepare all data (occupancy, hourly usage profile, traffic)
   prepare.py          Site table, candidates, 500 m cells and their features (features.py)
-  analyze.py          Random forest: spatial block cross-validation, new-site test, final models
+  analyze.py          Demand model: spatial block cross-validation, new-site test, final models
   evaluate.py         Baselines (random, supply gap, k-nearest neighbours), metrics, backtest of the pick rule
   validate.py         Diagnostics, the low-confidence distance, Erlang calibration
   predict.py          Predictions for all candidates and cells
@@ -46,6 +46,7 @@ requirements.txt      Python packages (scikit-learn pinned: the saved models nee
 | `ev_anteil_5km_bw.geojson` | 1,563 5 km cells touching BW with the share of cars with electric drive (%) | KBA 5 km grid (`kba_pkw_elektro_gitterzellen_2025.csv`, added by hand) |
 | `bevoelkerung_500m.json` | Population per 500 m cell in BW (Zensus 100 m cells summed) | Zensus 2022 grid |
 | `einkommen_500m_bw.json` | 49,074 populated 500 m cells: median monthly gross wage at residence (1 km parent, else 5 km parent, else district), resident employees split by population, `wage_sum` = employees × median | Bundesagentur für Arbeit grid data (Dec 2024 / Dec 2025) and district table by place of residence (sheet 9.1, 31 Dec 2025) |
+| `zensus_merkmale_500m_bw.json` | 49,074 populated 500 m cells: average age, share 65+ / under 18, household size, living space per person, net rent per m² (resident-weighted from 100 m cells, else the 1 km value) | Zensus 2022 grids (6 downloads) |
 | `ev_bevoelkerung_500m_bw.json` | 49,074 populated 500 m cells with the parent 5 km EV share and `ev_index` = residents × share | KBA 5 km grid and Zensus 2022 |
 | `parkplaetze_bw.geojson` | 5,882 off-street parking sites in BW | MobiData BW parking data |
 | `kreise_bw.geojson`, `laender.geojson` | District and state outlines | BKG VG250 |
@@ -53,7 +54,7 @@ requirements.txt      Python packages (scikit-learn pinned: the saved models nee
 | `parkplaetze_kombiniert_bw.geojson` | 139,864 parking sites shown on the map: OSM base (111,389 OSM only, 2,339 with MobiData attributes joined within 10 m) plus 26,136 unmatched MobiData sites; `source` column marks the origin | `parkplaetze_osm_bw.geojson` and `parkplaetze_bw.geojson` |
 | `strassen_osm_bw.geojson` | 43,831 road segments in BW: motorway, trunk, primary | OpenStreetMap (Geofabrik extract) |
 | `strassenpunkte_osm_bw.geojson` | 1,512 motorway junctions, rest areas and service areas in BW | OpenStreetMap (Geofabrik extract) |
-| `poi_osm_bw.geojson` | 40,747 POIs in BW: supermarket, retail, office, industrial, hospital, university | OpenStreetMap (Geofabrik extract) |
+| `poi_osm_bw.geojson` | 82,666 POIs in BW (one point per place: duplicates of the same place removed): supermarket, retail, office, industrial, hospital, university, plus rail_station, park_ride, leisure, tourism, fuel, food | OpenStreetMap (Geofabrik extract) |
 | `umspannwerke_osm_bw.geojson` | 12,867 substations in BW, as a rough proxy for grid connection | OpenStreetMap (Geofabrik extract) |
 | `verkehr_svz_bw.geojson` | 5,638 counting sites with 2024 traffic, shown on the map | Verkehrsmonitoring BW 2024 and SVZ station list |
 | `auslastung_taeglich_bw.parquet` | Time-weighted occupancy per BW station and day (charging point-hours, occupancy, peak hour, session starts) | MobiData BW weekly history |
@@ -67,9 +68,9 @@ Data source details: `docs/data_*.md` (one file per source) and `docs/data_sourc
 
 | Output | Content | Step |
 |---|---|---|
-| `model/sites.parquet`, `site_features.parquet` | Training sites: stations within 50 m with at least 14 valid days, split into AC and DC parts, mean occupancy per point, 38 features | `prepare.py` |
+| `model/sites.parquet`, `site_features.parquet` | Training sites: stations within 50 m with at least 14 valid days, split into AC and DC parts, mean occupancy per point, 58 features | `prepare.py` |
 | `model/candidates.parquet`, `candidate_features.parquet` | 115,102 public parking candidates, AC or DC by context rule | `prepare.py` |
-| `model/rf_<variant>.joblib`, `model_meta.json` | Final random forests (main variant: monotone competition constraint, sample weights √valid days), tuned parameters, occupancy percentiles | `analyze.py` |
+| `model/model_<variant>.joblib`, `model_meta.json` | Final models (main variant: extra trees, separate for AC and DC, monotone competition constraint, sample weights √valid days), tuned parameters, occupancy percentiles | `analyze.py` |
 | `model/cv_predictions.parquet`, `newsite.parquet` | Out-of-fold and new-site test predictions | `analyze.py` |
 | `model/validation.json` | Low-confidence distance and diagnostics | `validate.py` |
 | `model/candidate_predictions.parquet`, `cell_predictions.parquet` | Predicted occupancy at 2 points, low-confidence flag | `predict.py` |

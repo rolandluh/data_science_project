@@ -443,6 +443,9 @@ def sources(processed: Path, operators_xlsx: Path | None) -> list[Source]:
     one(json_rows_table, "einkommen_500m_bw", "einkommen_500m_bw.json",
         "Median wage (Bundesagentur für Arbeit) and employees per 500 m cell; "
         "income_source tells which level the wage comes from.")
+    one(json_rows_table, "zensus_merkmale_500m_bw", "zensus_merkmale_500m_bw.json",
+        "Zensus 2022 attributes per 500 m cell (resident-weighted from 100 m cells, else the 1 km value): average age, "
+        "shares 65+ and under 18, household size, living space per person, net rent per square metre.")
     one(json_rows_table, "ev_bevoelkerung_500m_bw", "ev_bevoelkerung_500m_bw.json",
         "Electric-car share of the KBA 5 km grid applied to the Zensus residents of each 500 m cell.")
     one(json_rows_table, "nachfrage_luecke_500m_bw", "nachfrage_luecke_500m_bw.json",
@@ -471,7 +474,8 @@ def sources(processed: Path, operators_xlsx: Path | None) -> list[Source]:
     one(geojson_table, "strassenpunkte_osm_bw", "strassenpunkte_osm_bw.geojson",
         "Motorway junctions, rest areas and service areas from OpenStreetMap.")
     one(geojson_table, "poi_osm_bw", "poi_osm_bw.geojson",
-        "Places from OpenStreetMap: supermarkets, shops, offices, industry, hospitals and universities.")
+        "Places from OpenStreetMap: supermarkets, shops, offices, industry, hospitals, universities, rail stations, "
+        "park and ride, leisure, tourism, fuel stations and food.")
     one(geojson_table, "umspannwerke_osm_bw", "umspannwerke_osm_bw.geojson",
         "Electrical substations from OpenStreetMap (power=substation).")
     one(geojson_table, "verkehr_svz_bw", "verkehr_svz_bw.geojson",
@@ -580,6 +584,7 @@ USED_BY = {
     "bevoelkerung_500m": "web map; mock-up via mockup_cells and mockup_candidates; model: demand",
     "bevoelkerung_1km": "pipeline only (not on the map)",
     "einkommen_500m_bw": "web map; model: demand (income)",
+    "zensus_merkmale_500m_bw": "model: demand (census features)",
     "ev_bevoelkerung_500m_bw": "web map; model: demand",
     "nachfrage_luecke_500m_bw": "web map (demand gap)",
     "ev_anteil_5km_bw": "web map; model: demand",

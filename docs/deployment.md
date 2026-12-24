@@ -60,7 +60,7 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
 | Candidates, 500 m cells, their features, predictions, sizing, page files | Yes, rebuilt | They depend on the refreshed inputs |
 | Boundaries, Zensus 2022, electric car share, income, traffic counts | No | Published once or yearly; kept in `static-raw` |
 | **Training data**: daily occupancy, hourly profile, virtual sites, history snapshot | **No** | Built from the ~44 GB weekly history on a team computer (`src/extract_occupancy.py`, `src/extract_profile.py`) |
-| **Trained model**: `model/rf_*.joblib`, `model_meta.json`, training table, cross-validation results, `validation.json` | **No** (by default) | See below |
+| **Trained model**: `model/model_*.joblib`, `model_meta.json`, training table, cross-validation results, `validation.json` | **No** (by default) | See below |
 
 ### Why the trained model is kept
 

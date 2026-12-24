@@ -7,7 +7,8 @@ Each save_*() skips if its output exists (delete it to regenerate), like src/ext
 
 Site table (v1 §2): feed stations with >= 14 valid days are merged into sites (single linkage within 50 m; a site
 with AC and DC stations is split into an AC part and a DC part). Target = sum of charging point-hours / sum of
-capacity point-hours over the valid days. Opening date = earliest register commissioning date within 50 m.
+capacity point-hours over the valid days, with each day's capacity scaled by the day's usage level (day_levels), so
+sites seen only in a busy or a quiet season stay comparable; occupancy_raw is the same without the scaling. Opening date = earliest register commissioning date within 50 m.
 The new-site test (v1 §8) needs the same sums before and after NEW_SITE_CUT, so they are stored too.
 """
 import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
@@ -64,35 +65,84 @@ def operator_groups(feed):
 # ---------------------------------------------------------------------------
 # Site table
 # ---------------------------------------------------------------------------
+def day_levels(daily, rounds=50):
+    """Usage level of each day (mean 1 over the days): charging = capacity x station level x day level, fitted by turns.
+
+    Each station is compared with itself, so new stations joining the feed do not move the level (a plain daily mean
+    would). `daily` = rows of one class with id, date, charging_point_hours, capacity_point_hours.
+    """
+    charging, capacity, sid, day = (daily[c] for c in ("charging_point_hours", "capacity_point_hours", "id", "date"))
+    station = charging.groupby(sid).sum() / capacity.groupby(sid).sum()
+    for _ in range(rounds):
+        level = charging.groupby(day).sum() / (capacity * sid.map(station)).groupby(day).sum()
+        level = level / level.mean()
+        station = charging.groupby(sid).sum() / (capacity * day.map(level)).groupby(sid).sum()
+    return level
+
+
+def stuck_days(daily, min_days=P.STUCK_DAYS):
+    """True for days in a run of at least min_days on which a station charges all day without any new session."""
+    d = daily.sort_values(["id", "date"])
+    still = (d["session_starts"] == 0) & (d["charging_point_hours"] >= 0.98 * d["observed_hours"]) & (d["charging_point_hours"] > 0)
+    new_run = (d["id"] != d["id"].shift()) | (still != still.shift()) | (d["date"].diff() > pd.Timedelta(days=1))
+    length = still.groupby(new_run.cumsum()).transform("size")
+    return (still & (length >= min_days)).reindex(daily.index)
+
+
+def idle_gaps(daily):
+    """Missing days of idle stations as rows with zero charging (params.IDLE_GAP_DAYS says why). `daily` = valid days."""
+    d = daily.sort_values(["id", "date"])
+    n = d.groupby("date").size()
+    outage = n.index[n < P.IDLE_GAP_MIN_FEED * n.rolling(15, center=True, min_periods=1).median()]
+    missing = (d.groupby("id")["date"].shift(-1) - d["date"]).dt.days.fillna(0).astype(int) - 1
+    start = d[(d["charging_point_hours"] == 0) & missing.between(1, P.IDLE_GAP_DAYS)]
+    rows = start.loc[start.index.repeat(missing[start.index])]
+    date = rows["date"] + pd.to_timedelta(rows.groupby(level=0).cumcount() + 1, unit="D")
+    rows = rows.assign(date=date, capacity_point_hours=rows["mean_points"] * 24, observed_hours=24.0, session_starts=0)
+    in_feed = rows["date"].isin(n.index) & ~rows["date"].isin(outage)
+    return rows[in_feed & (rows["date"] >= P.DELTA_FIRST_DAY)]
+
+
 def station_table():
     """Feed stations with location, class, operator and valid-day sums (all days, before and after the cut)."""
     daily = pd.read_parquet(F._require(P.PROCESSED / "auslastung_taeglich_bw.parquet"),
-                            columns=["id", "date", "valid", "charging_point_hours", "capacity_point_hours", "mean_points"])
+                            columns=["id", "date", "valid", "charging_point_hours", "capacity_point_hours", "mean_points",
+                                     "session_starts", "observed_hours"])
     daily = daily[daily["valid"] & (daily["capacity_point_hours"] > 0)].copy()
     daily["id"] = daily["id"].astype(str)
+    gaps = idle_gaps(daily)
+    print(f"Idle days missing from the change-only feed, added with zero usage: {len(gaps)}")
+    daily = pd.concat([daily, gaps], ignore_index=True)
+    info = F.load_feed_stations()
+    excluded = daily["id"].map(info["operator_name"]).isin(P.EXCLUDED_OPERATORS)
+    stuck = stuck_days(daily)
+    print(f"Left out: {excluded.sum()} station-days of excluded operators, {(stuck & ~excluded).sum()} with a stuck status, "
+          f"of {len(daily)}")
+    daily = daily[~excluded & ~stuck].copy()
+    is_dc = pd.to_numeric(info["max_electric_power"], errors="coerce") / 1000 >= P.DC_KW
+    daily["is_dc"] = daily["id"].map(is_dc)
     cut = pd.Timestamp(P.NEW_SITE_CUT)
     rows = []
     for part, sub in [("", daily), ("_pre", daily[daily["date"] < cut]), ("_post", daily[daily["date"] >= cut])]:
+        # Levels per period, so the training period of the new-site test never sees later days
+        sub = sub.assign(cap_adj=pd.concat([g["capacity_point_hours"] * g["date"].map(day_levels(g)) for _, g in sub.groupby("is_dc")]))
         agg = sub.groupby("id").agg(**{f"days{part}": ("date", "size"), f"cph{part}": ("charging_point_hours", "sum"),
-                                      f"cap{part}": ("capacity_point_hours", "sum"),
+                                      f"cap{part}": ("capacity_point_hours", "sum"), f"cap_adj{part}": ("cap_adj", "sum"),
                                       f"mid_date{part}": ("date", "median")})
         rows.append(agg)
     stats = pd.concat(rows, axis=1)
     stats["points"] = daily.groupby("id")["mean_points"].median()
     for part in ["_pre", "_post"]:
         stats[f"days{part}"] = stats[f"days{part}"].fillna(0).astype(int)
-        stats[[f"cph{part}", f"cap{part}"]] = stats[[f"cph{part}", f"cap{part}"]].fillna(0)
+        cols = [f"cph{part}", f"cap{part}", f"cap_adj{part}"]
+        stats[cols] = stats[cols].fillna(0)
 
-    info = pd.read_parquet(F._require(P.PROCESSED / "auslastung_stationen_bw.parquet"))
-    info["id"] = info["id"].astype(str)
-    info = info.set_index("id")
-    feed = gpd.read_file(F._require(P.PROCESSED / "historie_bw.geojson"), columns=["id", "geometry"])
-    feed["id"] = feed["id"].astype(str)
-    feed = feed.drop_duplicates("id").set_index("id")
-    feed["lat"], feed["lon"] = feed.geometry.y, feed.geometry.x
-    st = stats.join(pd.DataFrame(feed[["lat", "lon"]]), how="inner")
-    kw = pd.to_numeric(info["max_electric_power"], errors="coerce").reindex(st.index) / 1000
-    st["is_dc"] = kw >= P.DC_KW
+    st = stats.join(info[["lat", "lon"]].dropna(), how="inner")
+    states = gpd.read_file(F._require(P.PROCESSED / "laender.geojson"))
+    points = gpd.GeoSeries(gpd.points_from_xy(st["lon"], st["lat"]), index=st.index, crs="EPSG:4326")
+    st = st[points.within(states.loc[states["AGS"] == "08"].to_crs("EPSG:4326").union_all())].copy()
+    print(f"Feed stations dropped, no position or moved out of the state: {len(stats) - len(st)} of {len(stats)}")
+    st["is_dc"] = is_dc.reindex(st.index)
     st["operator"] = info["operator_name"].reindex(st.index).fillna("unknown").astype(str)
     st[["x", "y"]] = F._xy(st["lat"], st["lon"])
     return st
@@ -126,8 +176,9 @@ def save_site_table(out=SITES):
                "x": g["x"].mean(), "y": g["y"].mean(), "operator": g.at[main, "operator"],
                "has_register": bool(len(cand)), "opened": opened}
         for part in ["", "_pre", "_post"]:
-            cap = g[f"cap{part}"].sum()
-            row[f"occupancy{part}"] = g[f"cph{part}"].sum() / cap if cap > 0 else np.nan
+            cph, cap, cap_adj = (g[f"{c}{part}"].sum() for c in ("cph", "cap", "cap_adj"))
+            row[f"occupancy{part}"] = min(cph / cap_adj, 1.0) if cap_adj > 0 else np.nan
+            row[f"occupancy_raw{part}"] = cph / cap if cap > 0 else np.nan
             row[f"days{part}"] = int(g[f"days{part}"].max())
             mid = g[f"mid_date{part}"].dropna()
             row[f"mid_date{part}"] = mid.median() if len(mid) else pd.NaT

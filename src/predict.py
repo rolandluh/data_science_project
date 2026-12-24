@@ -28,7 +28,7 @@ OUT_CELLS = P.MODEL_DIR / "cell_predictions.parquet"
 
 def load_model():
     meta = json.loads(F._require(P.MODEL_DIR / "model_meta.json").read_text(encoding="utf-8"))
-    model = joblib.load(F._require(P.MODEL_DIR / f"rf_{meta['main_variant']}.joblib"))
+    model = joblib.load(F._require(P.MODEL_DIR / f"model_{meta['main_variant']}.joblib"))
     return model, meta
 
 
