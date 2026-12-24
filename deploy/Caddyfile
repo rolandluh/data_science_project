@@ -33,6 +33,22 @@
 		@model path /model/*
 		respond @model 404
 		header Cache-Control "no-cache"
+		# Sends the .gz copy src/page_files.py wrote next to a file; without one, "encode" above compresses the file now.
+		# Not "precompressed gzip": Caddy 2.10 answers that with status 206 (partial), which browsers may not keep.
+		@compressed {
+			header Accept-Encoding *gzip*
+			path *.json *.geojson
+			file {path}.gz
+		}
+		handle @compressed {
+			rewrite * {path}.gz
+			header {
+				Content-Encoding gzip
+				Content-Type application/json
+				defer
+			}
+			file_server
+		}
 		file_server
 	}
 

@@ -32,6 +32,7 @@ src/
   predict.py          Predictions for all candidates and cells
   optimize.py         Erlang sizing and optimizer (mirror of the page), sensitivity check
   app_data.py         Browser files for the page
+  page_files.py       Small border file for the page; on the server also ready-compressed copies
   serve.py            Local web server
 tests/                pytest tests (python -m pytest tests)
 requirements.txt      Python packages (scikit-learn pinned: the saved models need the same version)
@@ -75,6 +76,7 @@ Data source details: `docs/data_*.md` (one file per source) and `docs/data_sourc
 | `model/validation.json` | Low-confidence distance and diagnostics | `validate.py` |
 | `model/candidate_predictions.parquet`, `cell_predictions.parquet` | Predicted occupancy at 2 points, low-confidence flag | `predict.py` |
 | `app/*.json` | Browser files (data contract in `app/README.md`) | `app_data.py` |
+| `app/borders.geojson` | Outlines of the districts and of Baden-Württemberg, rounded for the page | `page_files.py` |
 
 Results: `docs/results/metrics.md` (model against baselines), `backtest.md` (pick rule against baselines),
 `validation.md` (diagnostics), `erlang_calibration.md` (sizing model against large sites),

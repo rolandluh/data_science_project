@@ -13,6 +13,7 @@ python src/validate.py
 python src/predict.py
 python src/optimize.py
 python src/app_data.py     # writes data/processed/app/*.json (the files this page reads)
+python src/page_files.py   # writes data/processed/app/borders.geojson (small outlines; optional)
 python src/serve.py        # http://localhost:8000/app/   (the data explorer is at /explorer/)
 ```
 
@@ -85,6 +86,9 @@ recheck: [string],  notes: {...}       # money net of VAT; price, energy, quota 
 
 ### `stations.json`, `overused.json`, `places.json`
 `stations`: `[lat, lon, points, kw, operator, city]`. `overused`: `meta.targets`, `[id, lat, lon, type, full_share, occ, days, overused, name, operator]`. `places`: `[name, kreis_ags, lat, lon]` for the place search.
+
+### `borders.geojson`
+GeoJSON with the 44 districts (`properties.AGS`) and `state`, the outline of Baden-Württemberg (`src/page_files.py`). Without it the page reads `kreise_bw.geojson` and `laender.geojson`.
 
 ## Files
 

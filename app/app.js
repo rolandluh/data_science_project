@@ -8,7 +8,6 @@ import { loadJSON, toast } from "./js/status.js";
 import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM } from "./js/optimizer.js";
 
 const DATA = "../data/processed/app/";
-const LOAD_ID = Date.now();
 const DATA_VERSION = 5; // must match APP_DATA_VERSION in src/app_data.py
 const FILES = ["candidates", "cells", "stations", "overused", "sizing", "scenarios", "defaults", "places"];
 const TYPES = ["AC", "DC"];
@@ -205,8 +204,9 @@ async function loadAll() {
     toast("Info texts (app/explain.json) could not be loaded; info points stay empty.");
     return {};
   });
-  // Query string per page load: regenerated files are never hidden by the browser cache
-  const results = await Promise.allSettled(FILES.map((name) => loadJSON(`${DATA}${name}.json?load=${LOAD_ID}`, `${name}.json`)));
+  // The address stays the same, so the browser keeps the files. It asks the server every time whether they changed
+  // ("Cache-Control: no-cache" in deploy/Caddyfile and src/serve.py) and downloads only new ones.
+  const results = await Promise.allSettled(FILES.map((name) => loadJSON(`${DATA}${name}.json`, `${name}.json`)));
   const missing = FILES.filter((name, i) => results[i].status === "rejected");
   if (missing.length) {
     results.forEach((result) => result.status === "rejected" && console.error("App data", result.reason));
@@ -1274,19 +1274,25 @@ function renderLegend() {
   byId("legend").innerHTML = blocks.join("");
 }
 
+// Outlines: the small file for this page (src/page_files.py), or the two large ones when it was not written yet
+const bordersFile = () => loadJSON(`${DATA}borders.geojson`, "borders");
+const stateBorder = () => bordersFile().then((data) => data.state).catch(() =>
+  loadJSON("../data/processed/laender.geojson", "state borders")
+    .then((data) => data.features.find((feature) => feature.properties.AGS === "08")?.geometry));
+const districtBorders = () => bordersFile().catch(() => loadJSON("../data/processed/kreise_bw.geojson", "Kreis boundaries"));
+
 // Context layers from data/processed; failures only cost the outline, not the page
 function loadContext() {
-  loadJSON("../data/processed/laender.geojson", "state borders")
-    .then((data) => {
-      const bw = data.features.find((feature) => feature.properties.AGS === "08");
-      if (!bw) return;
+  stateBorder()
+    .then((geometry) => {
+      if (!geometry) return;
       const world = [[85, -180], [85, 180], [-85, 180], [-85, -180]];
-      const parts = bw.geometry.type === "Polygon" ? [bw.geometry.coordinates] : bw.geometry.coordinates;
+      const parts = geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
       mask = L.polygon([world, ...parts.map((p) => p[0].map(([lon, lat]) => [lat, lon]))], { pane: "mask", interactive: false, stroke: false }).addTo(map);
       themeChanged();
     })
-    .catch((error) => console.error("Could not load laender.geojson", error));
-  return loadJSON("../data/processed/kreise_bw.geojson", "Kreis boundaries")
+    .catch((error) => console.error("Could not load the state border", error));
+  return districtBorders()
     .then((data) => {
       const index = Object.fromEntries(D.candidates.kreise.map((k, i) => [k.ags, i]));
       kreisFeatures = new Array(D.candidates.kreise.length).fill(null);
