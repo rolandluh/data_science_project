@@ -78,7 +78,7 @@ def write_file(processed: Path, name: str, rows: int = 100, occ: float = 0.2) ->
 
 
 ALL_FILES = sorted(set(RC.APP_FILES + RC.LAYER_FILES + RC.TRAINING_FILES + RC.INPUT_FILES + RC.MODEL_FILES + list(RF.REFRESHED_OUTPUTS)
-                       + RF.RESCORED + ["model/rf_monotone_weighted.joblib"]))
+                       + RF.RESCORED + ["model/model_monotone_weighted.joblib"]))
 
 
 def write_all(processed: Path, only_missing: bool = False, **options) -> list[str]:
@@ -435,7 +435,7 @@ def test_generic_tables_for_new_files(tmp_path):
     assert set(tables) == {"app_candidates", "app_defaults", "model_site_features"}
     assert tables["app_candidates"].row_count == 100 and tables["model_site_features"].row_count == 7
     assert tables["app_defaults"].columns == ["document"] and tables["app_defaults"].types == ["jsonb"]
-    assert {p.name for p in left_out} == {"rf_x.joblib", "202605.parquet"}
+    assert {p.name for p in left_out} == {"model_x.joblib", "202605.parquet"}
 
 
 # ---------------------------------------------------------------------------
@@ -485,7 +485,7 @@ def test_rollback_refuses_a_release_the_page_cannot_read(store, fake_pipeline):
     assert store.current() == new
 
 
-@pytest.mark.parametrize("missing", ["model/model_meta.json", "model/rf_monotone_weighted.joblib", "model/validation.json"])
+@pytest.mark.parametrize("missing", ["model/model_meta.json", "model/model_monotone_weighted.joblib", "model/validation.json"])
 def test_import_without_the_complete_model_stops_instead_of_training(store, fake_pipeline, tmp_path, missing):
     team = tmp_path / "team" / "data"
     write_all(team / "processed")
