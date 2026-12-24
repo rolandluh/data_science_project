@@ -716,7 +716,7 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
             delete(processed, RC.model_files(processed), log, "retraining")
             log("The model is trained now (~20-60 min)")
         else:  # never train because of an upload that is not complete: the page would show another model
-            forest = f"model/rf_{model_variant(processed)}.joblib"
+            forest = f"model/model_{model_variant(processed)}.joblib"
             missing_model = [n for n in RC.MODEL_FILES + [forest] if not (processed / n).is_file()]
             if missing_model:
                 raise RefreshError(f"the trained model is incomplete: {', '.join(missing_model)} missing. Is the upload "
