@@ -6,13 +6,16 @@ the right to create them they are skipped.
 """
 import json
 import os
+import threading
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pandas as pd
 import pytest
 import sklearn
 
+import download as D
 import load_database as LD
 import refresh as RF
 import release_checks as RC
@@ -35,6 +38,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(RF, "LOG_DIR", tmp_path / "logs")
     monkeypatch.setattr(RF, "MIN_FREE_GB", 0)
     monkeypatch.setattr(RF, "NOTIFY_URL", "")
+    monkeypatch.setattr(RF, "HEALTHCHECK_URL", "")
     return RF.Store(tmp_path / "data-root")
 
 
@@ -53,6 +57,8 @@ def write_file(processed: Path, name: str, rows: int = 100, occ: float = 0.2) ->
     path.parent.mkdir(parents=True, exist_ok=True)
     if name == "ladesaeulen.json":
         _json(path, {"columns": ["id", "Breitengrad", "Längengrad"], "rows": [[i, 48.5, 9.0] for i in range(rows)]})
+    elif name == "app/scenarios.json":
+        _json(path, {"meta": {"version": APP_VERSION}, "factors": {f"08{i:03d}": {"2030": 1.2} for i in range(RC.DISTRICTS)}})
     elif name.startswith("app/"):
         _json(path, {"meta": {"version": APP_VERSION}, "columns": ["a"], "rows": [[i] for i in range(rows)]})
     elif name == "model/model_meta.json":
@@ -71,8 +77,8 @@ def write_file(processed: Path, name: str, rows: int = 100, occ: float = 0.2) ->
         _json(path, {"columns": ["a"], "rows": [[i] for i in range(rows)]})
 
 
-ALL_FILES = sorted(set(RC.APP_FILES + RC.LAYER_FILES + RC.TRAINING_FILES + RC.MODEL_FILES + list(RF.REFRESHED_OUTPUTS)
-                       + RF.RESCORED + ["model/model_monotone_weighted.joblib"]))
+ALL_FILES = sorted(set(RC.APP_FILES + RC.LAYER_FILES + RC.TRAINING_FILES + RC.INPUT_FILES + RC.MODEL_FILES + list(RF.REFRESHED_OUTPUTS)
+                       + RF.RESCORED + ["model/rf_monotone_weighted.joblib"]))
 
 
 def write_all(processed: Path, only_missing: bool = False, **options) -> list[str]:
@@ -120,15 +126,15 @@ def test_newest_register_picks_latest_date_and_resolves_links():
     page = ('<a href="/files/Ladesaeulenregister_BNetzA_2026-09-01.csv">old</a>'
             '<a href="https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.csv">new</a>'
             '<a href="https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.xlsx">excel</a>')
-    url, date = RF.newest_register(page, base="https://www.example.de/page.html")
+    url, date = D.newest_register(page, base="https://www.example.de/page.html")
     assert (url, date) == ("https://data.example.de/Ladesaeulenregister_BNetzA_2026-12-08.csv", "2026-12-08")
-    url, _ = RF.newest_register(page.split("<a href=\"https")[0], base="https://www.example.de/page.html")
+    url, _ = D.newest_register(page.split("<a href=\"https")[0], base="https://www.example.de/page.html")
     assert url == "https://www.example.de/files/Ladesaeulenregister_BNetzA_2026-09-01.csv"
 
 
 def test_newest_register_without_link_raises():
     with pytest.raises(ValueError):
-        RF.newest_register("<html>no csv here</html>")
+        D.newest_register("<html>no csv here</html>")
 
 
 def test_refresh_is_due_only_after_interval_at_refresh_hour(store, monkeypatch):
@@ -199,6 +205,25 @@ def test_broken_download_is_not_published(store, fake_pipeline, monkeypatch):
     assert not list(store.releases.glob("*.partial")) and store.complete_releases() == [before]
 
 
+def test_kept_files_are_reported_as_not_refreshed(store, fake_pipeline, monkeypatch):
+    before = online_release(store)
+
+    def parking_server_down(step, cwd, env, log):
+        processed = Path(cwd) / "data" / "processed"
+        assert env[D.PREVIOUS_ENV] == str(before / "data" / "processed")
+        for name in RF.REFRESHED_OUTPUTS:
+            if name != "parkplaetze_osm_bw.geojson" and not (processed / name).exists():
+                write_file(processed, name, rows=101)  # new content; the parking file stays as it was
+        write_all(processed, only_missing=True)
+        return 0.0
+
+    monkeypatch.setattr(RF, "run_step", parking_server_down)
+    manifest = json.loads((RF.refresh(store, use_db=False) / "release.json").read_text(encoding="utf-8"))
+    assert manifest["kept_files"] == ["parkplaetze_osm_bw.geojson"]
+    assert "OpenStreetMap parking (Overpass)" not in manifest["refreshed_sources"]
+    assert "MobiData BW parking" in manifest["refreshed_sources"]
+
+
 def test_failing_step_keeps_the_current_release(store, monkeypatch):
     before = online_release(store)
     monkeypatch.setattr(RF, "discover_register", lambda: (_ for _ in ()).throw(OSError("offline")))
@@ -210,6 +235,69 @@ def test_failing_step_keeps_the_current_release(store, monkeypatch):
     with pytest.raises(RF.RefreshError):
         RF.refresh(store, use_db=False)
     assert store.current() == before
+
+
+@pytest.fixture
+def healthcheck(store, monkeypatch, tmp_path):
+    """A local server in the place of Healthchecks.io; returns the signals it received."""
+    received = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append((self.path, self.rfile.read(int(self.headers["Content-Length"])).decode()))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(RF, "HEALTHCHECK_URL", f"http://127.0.0.1:{server.server_port}/secret-id")
+    monkeypatch.setattr(RF.error_log, "LOG_PATH", tmp_path / "error.log")
+    yield received
+    server.shutdown()
+    server.server_close()
+
+
+def test_healthcheck_hears_about_success_and_failure(store, fake_pipeline, healthcheck, monkeypatch):
+    online_release(store)
+    release = RF.refresh(store, use_db=False)
+    assert healthcheck == [("/secret-id", f"refresh done, release {release.name} is online")]
+
+    def failing(step, cwd, env, log):
+        raise RF.RefreshError("password=secret")
+
+    monkeypatch.setattr(RF, "run_step", failing)
+    with pytest.raises(RF.RefreshError):
+        RF.refresh(store, use_db=False)
+    path, message = healthcheck[1]
+    assert len(healthcheck) == 2 and path == "/secret-id/fail" and "secret" not in message
+
+
+def test_healthcheck_hears_about_an_interrupted_update(store, healthcheck):
+    online_release(store)
+    store.write_status(state="running")
+    assert RF.recover_interrupted(store)
+    assert [path for path, _ in healthcheck] == ["/secret-id/fail"]
+
+
+@pytest.mark.parametrize("address", ["http://127.0.0.1:1/secret-id", "secret-id without http"])
+def test_unreachable_healthcheck_never_stops_the_update(store, fake_pipeline, monkeypatch, tmp_path, address):
+    monkeypatch.setattr(RF, "HEALTHCHECK_URL", address)
+    monkeypatch.setattr(RF.error_log, "LOG_PATH", tmp_path / "error.log")
+    online_release(store)
+    release = RF.refresh(store, use_db=False)
+    assert store.current() == release
+    log = (tmp_path / "error.log").read_text()
+    assert "signal to Healthchecks.io failed" in log and "secret-id" not in log
+
+
+def test_test_signal_command(store, healthcheck, monkeypatch, capsys):
+    monkeypatch.setattr(RF, "DATA_ROOT", store.root)
+    assert RF.main(["test-signal"]) == 0 and healthcheck == [("/secret-id", "test signal")]
+    monkeypatch.setattr(RF, "HEALTHCHECK_URL", "")
+    assert RF.main(["test-signal"]) == 1
 
 
 def test_cleanup_keeps_newest_releases_and_rollback_goes_back(store, fake_pipeline, monkeypatch):
@@ -243,6 +331,15 @@ def test_import_needs_the_training_data(store, fake_pipeline, tmp_path):
     assert store.current() is None
 
 
+def test_import_needs_the_future_demand_workbook(store, fake_pipeline, tmp_path):
+    team = tmp_path / "team" / "data"
+    write_all(team / "processed")
+    (team / "processed" / "future_demand_now_bw.xlsx").unlink()
+    with pytest.raises(RF.RefreshError, match="future_demand_now_bw.xlsx"):
+        RF.import_release(store, team.parent, use_db=False)
+    assert store.current() is None
+
+
 def test_import_copies_static_inputs_but_not_downloads_or_history(store, fake_pipeline, tmp_path):
     team = tmp_path / "team" / "data"
     write_all(team / "processed")
@@ -269,6 +366,7 @@ def test_checks_pass_on_a_complete_release(tmp_path):
     write_all(tmp_path)
     assert [c for c in RC.check_files(tmp_path) if c[0] == RC.ERROR] == []
     assert RC.check_app_version(tmp_path, Path("app/app.js")) == []
+    assert RC.check_future_demand(tmp_path) == []
     assert RC.check_register_in_bw(tmp_path) == [] and RC.check_predictions(tmp_path) == []
     assert RC.check_sklearn(tmp_path) == []
 
@@ -279,12 +377,14 @@ def test_checks_find_problems(tmp_path):
     write_all(new)
     write_file(new, "app/candidates.json")
     _json(new / "app" / "cells.json", {"meta": {"version": -1}, "rows": []})
+    _json(new / "app" / "scenarios.json", {"meta": {"version": APP_VERSION}, "factors": {}})
     _json(new / "ladesaeulen.json", {"columns": ["Breitengrad", "Längengrad"], "rows": [[52.5, 13.4]] * 100})
     write_file(new, "model/candidate_predictions.parquet", occ=1.7)
     write_file(new, "poi_osm_bw.geojson", rows=50)
     (new / "model" / "model_monotone_weighted.joblib").write_bytes(b"another forest")
 
     assert "app/cells.json" in RC.check_app_version(new, Path("app/app.js"))[0][1]
+    assert "0 of 44 districts" in RC.check_future_demand(new)[0][1]
     assert "outside Baden-Württemberg" in RC.check_register_in_bw(new)[0][1]
     assert "outside 0..1" in RC.check_predictions(new)[0][1]
     drop = RC.check_row_counts(new, old, ["poi_osm_bw.geojson", "kreise_bw.geojson"], 0.2)
@@ -335,4 +435,176 @@ def test_generic_tables_for_new_files(tmp_path):
     assert set(tables) == {"app_candidates", "app_defaults", "model_site_features"}
     assert tables["app_candidates"].row_count == 100 and tables["model_site_features"].row_count == 7
     assert tables["app_defaults"].columns == ["document"] and tables["app_defaults"].types == ["jsonb"]
-    assert {p.name for p in left_out} == {"model_x.joblib", "202605.parquet"}
+    assert {p.name for p in left_out} == {"rf_x.joblib", "202605.parquet"}
+
+
+# ---------------------------------------------------------------------------
+# Rollback, uploads that are not complete, new code, sources that are down
+# ---------------------------------------------------------------------------
+
+
+def _created(release: Path, days_ago: float, **changes) -> None:
+    file = release / "release.json"
+    created = (datetime.now(RF.TIMEZONE) - timedelta(days=days_ago)).isoformat(timespec="seconds")
+    _json(file, {**json.loads(file.read_text(encoding="utf-8")), "created": created, **changes})
+
+
+def test_rollback_is_not_undone_by_the_next_refresh(store, fake_pipeline, monkeypatch):
+    monkeypatch.setattr(RF, "KEEP_RELEASES", 2)
+    good = online_release(store)
+    _created(good, 33)
+    bad = RF.refresh(store, use_db=False)
+    RF.rollback(store, use_db=False)
+
+    in_40_days = datetime.now(RF.TIMEZONE).replace(hour=RF.REFRESH_HOUR, minute=30) + timedelta(days=40)
+    assert RF.is_due(store, in_40_days)[0] is False and not RF.needs_rebuild(store)
+    RF.scheduler_check(store)
+    assert store.current() == good
+    assert json.loads(store.public_status.read_text())["paused"] is True
+
+    store.write_status(paused=False)  # python src/refresh.py resume
+    assert RF.is_due(store, in_40_days)[0] is True
+    new = RF.refresh(store, use_db=False)
+    assert store.complete_releases() == [good, new] and not bad.exists()  # the good release stays for a rollback
+
+
+def test_a_successful_manual_refresh_ends_the_pause(store, fake_pipeline):
+    online_release(store)
+    RF.refresh(store, use_db=False)
+    RF.rollback(store, use_db=False)
+    RF.refresh(store, use_db=False)
+    assert not store.read_status()["paused"]
+
+
+def test_rollback_refuses_a_release_the_page_cannot_read(store, fake_pipeline):
+    old = online_release(store)
+    new = RF.refresh(store, use_db=False)
+    _json(old / "data" / "processed" / "app" / "cells.json", {"meta": {"version": APP_VERSION - 1}, "rows": [[1]]})
+    with pytest.raises(RF.RefreshError, match="does not fit the page"):
+        RF.rollback(store, use_db=False)
+    assert store.current() == new
+
+
+@pytest.mark.parametrize("missing", ["model/model_meta.json", "model/rf_monotone_weighted.joblib", "model/validation.json"])
+def test_import_without_the_complete_model_stops_instead_of_training(store, fake_pipeline, tmp_path, missing):
+    team = tmp_path / "team" / "data"
+    write_all(team / "processed")
+    (team / "processed" / missing).unlink()
+    with pytest.raises(RF.RefreshError, match="trained model is incomplete"):
+        RF.import_release(store, team.parent, use_db=False)
+    assert fake_pipeline["steps"] == [] and store.current() is None
+    RF.import_release(store, team.parent, retrain=True, use_db=False)
+    assert "analyze" in fake_pipeline["steps"]  # only on purpose
+
+
+def test_scheduler_waits_until_the_upload_is_finished(store, fake_pipeline, monkeypatch, tmp_path):
+    team = tmp_path / "team" / "data"
+    write_all(team / "processed")
+    monkeypatch.setattr(RF, "AUTO_IMPORT_DIR", str(team.parent))
+    monkeypatch.setattr(RF, "LOAD_DATABASE", False)
+    state = RF.scheduler_check(store)
+    assert state and store.current() is None
+    (team / "raw").mkdir()
+    (team / "raw" / "vg250.zip").write_bytes(b"still copying")
+    state = RF.scheduler_check(store, state)
+    assert state and store.current() is None
+    assert RF.scheduler_check(store, state) is None and store.current() is not None
+
+
+def test_new_code_rebuilds_the_results_but_keeps_data_and_date(store, fake_pipeline, healthcheck, monkeypatch):
+    monkeypatch.setattr(RF, "LOAD_DATABASE", False)
+    before = online_release(store)
+    _created(before, 10, code=RF.code_fingerprint(), model={"trained": "2026-12-10"})
+    RF.scheduler_check(store)
+    assert store.current() == before and fake_pipeline["steps"] == []  # same code: nothing to do
+
+    monkeypatch.setattr(RF, "code_fingerprint", lambda: "new code")
+    data_date = json.loads((before / "release.json").read_text())["created"]
+    RF.scheduler_check(store)
+    release = store.current()
+    manifest = json.loads((release / "release.json").read_text())
+    assert release != before and manifest["kind"] == "rebuild" and manifest["code"] == "new code"
+    assert manifest["data_created"] == data_date and manifest["model"] == {"trained": "2026-12-10"}
+    assert "app/candidates.json" in fake_pipeline["rebuilt"] and "model/cells.parquet" in fake_pipeline["rebuilt"]
+    assert "ladesaeulen.json" not in fake_pipeline["rebuilt"]  # no new download
+    assert not {"analyze", "evaluate", "validate"} & set(fake_pipeline["steps"])
+    assert healthcheck == []  # no new data, so no signal: a missing monthly refresh would stay hidden
+
+    steps = len(fake_pipeline["steps"])
+    RF.scheduler_check(store)
+    assert len(fake_pipeline["steps"]) == steps
+    due = datetime.fromisoformat(RF.next_refresh(store, datetime.now(RF.TIMEZONE)))
+    assert due <= datetime.fromisoformat(data_date) + timedelta(days=RF.REFRESH_INTERVAL_DAYS + 1)
+
+
+def test_failed_rebuild_is_reported_once_and_repeated_only_with_other_code(store, fake_pipeline, healthcheck, monkeypatch):
+    monkeypatch.setattr(RF, "LOAD_DATABASE", False)
+    before = online_release(store)
+    monkeypatch.setattr(RF, "code_fingerprint", lambda: "broken code")
+    works = RF.run_step
+
+    def failing(step, cwd, env, log):
+        raise RF.RefreshError("step predict failed")
+
+    monkeypatch.setattr(RF, "run_step", failing)
+    with pytest.raises(RF.RefreshError):
+        RF.scheduler_check(store)
+    RF.scheduler_check(store)
+    assert store.current() == before and [path for path, _ in healthcheck] == ["/secret-id/fail"]
+
+    monkeypatch.setattr(RF, "code_fingerprint", lambda: "repaired code")
+    monkeypatch.setattr(RF, "run_step", works)
+    RF.scheduler_check(store)
+    assert store.current() != before and [path for path, _ in healthcheck] == ["/secret-id/fail", "/secret-id"]
+
+
+def test_source_that_is_down_is_not_reported_as_success(store, fake_pipeline, healthcheck, monkeypatch):
+    before = online_release(store)
+    works = RF.run_step
+
+    def parking_down(step, cwd, env, log):
+        if step == "extract":
+            for key in (D.PREVIOUS_ENV, D.UNAVAILABLE_ENV):
+                monkeypatch.setenv(key, env[key])
+            D.keep_previous(Path(cwd) / "data" / "processed" / "parkplaetze_osm_bw.geojson", OSError("down"))
+        return works(step, cwd, env, log)
+
+    monkeypatch.setattr(RF, "run_step", parking_down)
+    release = RF.refresh(store, use_db=False)
+    assert store.current() == release != before  # the rest is new, so it goes online
+    assert store.manifest(release)["unavailable_sources"] == ["OpenStreetMap parking (Overpass)"]
+    assert healthcheck[0][0] == "/secret-id/fail" and "OpenStreetMap parking" in healthcheck[0][1]
+    assert json.loads(store.public_status.read_text())["sources_not_updated"] == ["OpenStreetMap parking (Overpass)"]
+    assert not (release / "unavailable-sources.txt").exists()
+
+
+def test_unreadable_register_page_is_reported(store, fake_pipeline, healthcheck, monkeypatch):
+    online_release(store)
+    monkeypatch.setattr(RF, "discover_register", lambda: (_ for _ in ()).throw(ValueError("page changed")))
+    RF.refresh(store, use_db=False)
+    assert healthcheck[0][0] == "/secret-id/fail" and "charging register" in healthcheck[0][1]
+
+
+def test_full_disk_is_reported(store, fake_pipeline, healthcheck, monkeypatch):
+    online_release(store)
+    monkeypatch.setattr(RF, "MIN_FREE_GB", 1e9)
+    with pytest.raises(RF.RefreshError, match="GB free"):
+        RF.refresh(store, use_db=False)
+    assert [path for path, _ in healthcheck] == ["/secret-id/fail"] and store.read_status()["state"] == "failed"
+
+
+def test_damaged_status_file_does_not_stop_the_scheduler(store, fake_pipeline):
+    release = online_release(store)
+    _created(release, 1, code=RF.code_fingerprint())
+    store.status_file.write_text('{"state": "ok", "last_', encoding="utf-8")
+    RF.scheduler_check(store)
+    assert store.current() == release and json.loads(store.status_file.read_text(encoding="utf-8")) == {}
+
+
+def test_release_killed_before_it_went_online_is_removed(store):
+    before = online_release(store)
+    unfinished = store.releases / "2026-12-14_2202"
+    _json(unfinished / "release.json", {"release": unfinished.name})
+    store.write_status(state="running", release=unfinished.name)
+    RF.recover_interrupted(store)
+    assert store.complete_releases() == [before]

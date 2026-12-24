@@ -17,7 +17,23 @@ concurrency:
   group: deploy-${{ github.ref }}
   cancel-in-progress: false
 
+permissions:
+  contents: read # the jobs can read the code, but not change the repository
+
 jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the whole history: a deleted password is still visible there
+      - name: Look for passwords, keys and private data files
+        run: python3 src/check_secrets.py
+      - name: Test this check and the update script of the server
+        run: |
+          python3 -m venv /tmp/venv && /tmp/venv/bin/pip install -q pytest
+          PYTHONPATH=src /tmp/venv/bin/python -m pytest tests/test_check_secrets.py tests/test_update_script.py -q --noconftest -p no:cacheprovider
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -42,9 +58,15 @@ jobs:
         run: |
           cp deploy/.env.example .env
           docker compose config --quiet
+      - name: Start everything the way the server does and open the page
+        run: |
+          docker tag ev-charging-app:ci ev-charging-app:latest
+          docker compose up -d --no-build
+          bash deploy/check-site.sh || { docker compose ps; docker compose logs --tail 40; exit 1; }
+          docker compose down --volumes
 
   deploy:
-    needs: test
+    needs: [secrets, test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:

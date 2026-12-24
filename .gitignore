@@ -28,3 +28,6 @@ CLAUDE.local.md
 .env.*
 !deploy/.env.example
 seed/
+
+# Built from docs/devops_changes.md by docs/make_devops_changes_pdf.py; stays on the computer
+docs/devops_changes.pdf

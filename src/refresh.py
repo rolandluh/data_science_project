@@ -5,8 +5,12 @@ Commands (on the server: docker compose exec scheduler python src/refresh.py <co
     run [--retrain] [--no-db]     refresh now (the scheduler does this on its own every REFRESH_INTERVAL_DAYS)
     schedule                      the scheduler container's loop; imports AUTO_IMPORT_DIR when nothing is online yet
     status                        releases on disk, the one online, the last result and the next refresh
-    rollback                      put the previous release back online (website and database)
+    rebuild [--no-db]             same data, new code: score the sites and write the page files again (the scheduler does
+                                  this on its own after a code update that changes them)
+    rollback                      put the previous release back online (website and database); automatic updates pause
+    resume                        switch automatic updates on again after a rollback
     load-db                       copy the release that is online into the database again
+    test-signal                   send a test signal to Healthchecks.io (HEALTHCHECK_URL)
 
 How a refresh works
 -------------------
@@ -29,12 +33,15 @@ atomic step, so visitors always get one complete release, never a mix of old and
    (one transaction, src/load_database.py --website) and put online. Then the downloaded raw files and all but
    the newest KEEP_RELEASES releases are deleted. Any failure leaves the current release online and untouched.
 
+Code updates: every release records a fingerprint of the code that computes the results (RESULT_CODE). When the
+running code differs, the scheduler rebuilds the release that is online with the new code, without new downloads.
+
 Every value that controls this is in the settings block below and can be set in the server's .env file.
 """
 from __future__ import annotations
 
 import argparse
-import html
+import hashlib
 import json
 import os
 import platform
@@ -50,12 +57,12 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from fnmatch import fnmatch
 from pathlib import Path
-from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import error_log
 import params as P
 import release_checks as RC
+from download import PREVIOUS_ENV, UNAVAILABLE_ENV, discover_register
 
 # ---------------------------------------------------------------------------
 # Settings (environment variables, set in the server's .env file; defaults here)
@@ -84,6 +91,8 @@ STEP_TIMEOUT_HOURS = float(_env("STEP_TIMEOUT_HOURS", "6"))
 CHECK_EVERY_SECONDS = int(_env("CHECK_EVERY_SECONDS", "900"))  # how often the scheduler looks at the clock
 AUTO_IMPORT_DIR = _env("AUTO_IMPORT_DIR", "")  # the scheduler imports this folder when nothing is online
 NOTIFY_URL = _env("NOTIFY_URL", "")  # optional webhook (Slack, Discord, ntfy ...) told about every result
+# Secret address of a check at Healthchecks.io: it sends an email when an update fails or when no update arrives in time
+HEALTHCHECK_URL = _env("HEALTHCHECK_URL", "")
 
 SRC = Path(__file__).resolve().parent
 PROJECT = SRC.parent
@@ -120,11 +129,8 @@ RESCORED = ["model/candidates.parquet", "model/candidate_features.parquet", "mod
             "model/sensitivity.json"]
 SCORE_STEPS = ["extract", "prepare", "predict", "optimize", "app_data"]
 TRAIN_STEPS = ["analyze", "evaluate", "validate"]  # between prepare and predict
-
-REGISTER_PAGE = ("https://www.bundesnetzagentur.de/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/"
-                 "DownloadundKontakt.html")
-REGISTER_LINK = re.compile(r"""href=["']([^"']*?Ladesaeulenregister[^"']*?(\d{4}-\d{2}-\d{2})\.csv)["']""", re.I)
-USER_AGENT = "ev-charging-refresh/1.0 (research pipeline)"
+# Code that decides what the page shows; when one of these files changes, the release online is rebuilt
+RESULT_CODE = ("params.py", "features.py", "prepare.py", "predict.py", "optimize.py", "app_data.py")
 
 
 class RefreshError(Exception):
@@ -181,23 +187,25 @@ class Store:
         return json.loads((release / "release.json").read_text(encoding="utf-8"))
 
     def read_status(self) -> dict:
-        if self.status_file.is_file():
+        try:
             return json.loads(self.status_file.read_text(encoding="utf-8"))
-        return {}
+        except (FileNotFoundError, ValueError):  # ValueError: damaged file; it must not stop every later refresh
+            return {}
 
     def write_status(self, **changes) -> dict:
         status = {**self.read_status(), **changes}
-        self.status_file.write_text(json.dumps(status, indent=1, ensure_ascii=False), encoding="utf-8")
+        write_whole(self.status_file, json.dumps(status, indent=1, ensure_ascii=False))
         current = self.current()
         info = self.manifest(current)
         public = {  # what anyone may see at /status.json: no paths, no error text
-            "release": current.name if current else None, "data_updated": info.get("created"),
+            "release": current.name if current else None, "data_updated": data_date(info),
             "register_date": (info.get("register") or {}).get("date"), "model": info.get("model"),
             "last_refresh": status.get("last_attempt"), "last_result": status.get("state"),
-            "next_refresh": next_refresh(self, datetime.now(TIMEZONE)),
+            "next_refresh": next_refresh(self, datetime.now(TIMEZONE)), "paused": bool(status.get("paused")),
+            "sources_not_updated": info.get("unavailable_sources") or [],
         }
         self.public_status.parent.mkdir(parents=True, exist_ok=True)
-        self.public_status.write_text(json.dumps(public, indent=1), encoding="utf-8")
+        write_whole(self.public_status, json.dumps(public, indent=1))
         return status
 
     @contextmanager
@@ -246,6 +254,25 @@ class Log:
             self.file.close()
 
 
+def write_whole(path: Path, text: str) -> None:
+    """Write a file in one step: after a power cut there is the old or the new content, never half of it."""
+    part = path.with_name(path.name + ".new")
+    part.write_text(text, encoding="utf-8")
+    os.replace(part, path)
+
+
+def data_date(manifest: dict) -> str | None:
+    """When the data was downloaded or imported. A rebuild with new code keeps this date."""
+    return manifest.get("data_created") or manifest.get("created")
+
+
+def code_fingerprint() -> str:
+    digest = hashlib.sha256()
+    for name in RESULT_CODE:
+        digest.update((SRC / name).read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()[:16]
+
+
 def copy_tree(source: Path, target: Path) -> None:
     """Full copy (not hard links: the pipeline rewrites files in place, which would change the old release too)."""
     shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns(*NOT_IMPORTED))
@@ -273,6 +300,23 @@ def notify(message: str) -> None:
         error_log.log_error("backend:refresh.py", f"notification failed: {error!r}")
 
 
+def signal_healthcheck(ok: bool, message: str) -> bool:
+    """Tell Healthchecks.io how an update ended (https://healthchecks.io/docs/http_api/). True = the signal arrived.
+
+    The address is secret (whoever knows it can send signals), so it never enters the log; error details stay here too.
+    """
+    if not HEALTHCHECK_URL:
+        return False
+    try:
+        address = HEALTHCHECK_URL.rstrip("/") + ("" if ok else "/fail")
+        urllib.request.urlopen(urllib.request.Request(address, data=message.encode()), timeout=20).close()
+        return True
+    except Exception as error:  # a wrong address or an outage there must never stop the refresh
+        reason = getattr(error, "code", None) or type(error).__name__
+        error_log.log_error("backend:refresh.py", f"signal to Healthchecks.io failed: {reason}")
+        return False
+
+
 def package_versions() -> dict:
     from importlib.metadata import PackageNotFoundError, version
 
@@ -285,27 +329,12 @@ def package_versions() -> dict:
     return found
 
 
-def newest_register(page: str, base: str = REGISTER_PAGE) -> tuple[str, str]:
-    """(url, date) of the newest charging register CSV linked on the download page."""
-    links = [(date, urljoin(base, html.unescape(href))) for href, date in REGISTER_LINK.findall(page)]
-    if not links:
-        raise ValueError("no Ladesaeulenregister_<date>.csv link on the Bundesnetzagentur download page")
-    date, url = max(links)
-    return url, date
-
-
-def discover_register() -> tuple[str, str]:
-    request = urllib.request.Request(REGISTER_PAGE, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return newest_register(response.read().decode("utf-8", errors="replace"))
-
-
 def next_refresh(store: Store, now: datetime) -> str | None:
-    """When the scheduler will next refresh (local time), or None when nothing is online."""
+    """When the scheduler will next refresh (local time), or None when nothing is online or updates are paused."""
     # A refresh may start at any check within the hour REFRESH_HOUR:00-:59 once the release is REFRESH_INTERVAL_DAYS
     # old, at most once per day (a failed attempt is retried the next night, a missed one is caught up)
-    created = store.manifest(store.current()).get("created")
-    if not created:
+    created = data_date(store.manifest(store.current()))
+    if not created or store.read_status().get("paused"):
         return None
     due = datetime.fromisoformat(created).astimezone(TIMEZONE) + timedelta(days=REFRESH_INTERVAL_DAYS)
     tried_on = store.read_status().get("last_attempt", "")[:10]
@@ -323,10 +352,20 @@ def is_due(store: Store, now: datetime) -> tuple[bool, str]:
     current = store.current()
     if current is None:
         return False, "nothing online yet"
+    if store.read_status().get("paused"):
+        return False, "updates are paused after a rollback (switch on again: python src/refresh.py resume)"
     when = next_refresh(store, now)
     if when and datetime.fromisoformat(when) <= now:
         return True, f"release {current.name} is older than {REFRESH_INTERVAL_DAYS} days"
     return False, f"next refresh {when}"
+
+
+def needs_rebuild(store: Store) -> bool:
+    """The release online was computed with other code. A rebuild that failed is not repeated with the same code."""
+    current, status = store.current(), store.read_status()
+    if current is None or status.get("paused"):
+        return False
+    return code_fingerprint() not in (store.manifest(current).get("code"), status.get("rebuild_failed_with"))
 
 
 def run_step(step: str, cwd: Path, env: dict, log: Log) -> float:
@@ -393,12 +432,15 @@ def checks(release: Path, previous: Path | None, mode: str) -> list[tuple[str, s
     processed = release / "data" / "processed"
     prev_processed = previous / "data" / "processed" if previous else None
     found = RC.check_files(processed) + RC.check_app_version(processed, PROJECT / "app" / "app.js")
-    found += RC.check_register_in_bw(processed) + RC.check_predictions(processed) + RC.check_sklearn(processed)
+    found += RC.check_future_demand(processed) + RC.check_register_in_bw(processed) + RC.check_predictions(processed) + RC.check_sklearn(processed)
     counted = list(REFRESHED_OUTPUTS) + RC.APP_FILES
     if mode == "import":  # new data from the team: differences are expected, so they are only reported
         found += [(RC.WARNING, m) for _, m in RC.check_row_counts(processed, prev_processed, counted, MAX_ROW_DROP)]
         return found
-    found += RC.check_row_counts(processed, prev_processed, counted, MAX_ROW_DROP)
+    if mode == "rebuild":  # same data: another number of rows comes from the reviewed code change
+        found += [(RC.WARNING, m) for _, m in RC.check_row_counts(processed, prev_processed, counted, MAX_ROW_DROP)]
+    else:
+        found += RC.check_row_counts(processed, prev_processed, counted, MAX_ROW_DROP)
     found += RC.check_unchanged(processed, prev_processed, RC.TRAINING_FILES, "training data")
     if mode == "retrain":
         found += RC.check_retrained(release / "docs" / "results", previous / "docs" / "results" if previous else None,
@@ -464,8 +506,11 @@ def cleanup(store: Store, release: Path, log: Log) -> None:
                 log(f"Kept {name} in static-raw for the next refresh")
         shutil.rmtree(raw)
     current = store.current()
-    for old in store.complete_releases()[:-KEEP_RELEASES or None]:
-        if old != current:
+    releases = store.complete_releases()
+    # A release that was rolled back does not take the place of a good one
+    keep = [r for r in releases if not store.manifest(r).get("withdrawn")][-max(KEEP_RELEASES, 1):]
+    for old in releases:
+        if old != current and old not in keep:
             shutil.rmtree(old)
             log(f"Deleted old release {old.name}")
     for partial in store.releases.glob("*.partial"):
@@ -476,9 +521,15 @@ def cleanup(store: Store, release: Path, log: Log) -> None:
 def guarded(store: Store, kind: str, body) -> Path:
     """Run a release build with the lock, a log file, status, notification and clean-up on failure."""
     with store.lock():
-        if shutil.disk_usage(store.root).free < MIN_FREE_GB * 1e9:
-            raise RefreshError(f"less than {MIN_FREE_GB:g} GB free in {store.root}")
         now = datetime.now(TIMEZONE)
+        before = store.read_status()
+        if shutil.disk_usage(store.root).free < MIN_FREE_GB * 1e9:
+            message = f"less than {MIN_FREE_GB:g} GB free in {store.root}"
+            error_log.log_error("backend:refresh.py", f"{kind} not started: {message}")
+            store.write_status(last_attempt=now.isoformat(timespec="seconds"), state="failed", kind=kind, message=message)
+            notify(f"EV charging app: {kind} not started, {message}.")
+            signal_healthcheck(False, f"{kind} not started: the disk of the server is almost full")
+            raise RefreshError(message)
         partial = store.new_release_dir(now)
         release_id = partial.name.removesuffix(".partial")
         log = Log(LOG_DIR / f"refresh-{release_id}.log")
@@ -495,13 +546,23 @@ def guarded(store: Store, kind: str, body) -> Path:
             error_log.log_error("backend:refresh.py", f"{kind} {release_id} failed: {message}")
             shutil.rmtree(partial, ignore_errors=True)
             current = store.current()
-            store.write_status(state="failed", message=message[:2000])
+            failed_with = {"rebuild_failed_with": code_fingerprint()} if kind == "rebuild" else {}
+            store.write_status(state="failed", message=message[:2000], **failed_with)
             notify(f"EV charging app: {kind} {release_id} FAILED, {current.name if current else 'nothing'} stays "
                    f"online. {message[:500]}")
+            signal_healthcheck(False, f"{kind} {release_id} failed; details: logs/refresh-{release_id}.log")
             log.close()
             raise
-        store.write_status(state="ok", message="", last_success=datetime.now(TIMEZONE).isoformat(timespec="seconds"))
-        notify(f"EV charging app: {kind} done, release {release.name} is online.")
+        store.write_status(state="ok", message="", paused=False, rebuild_failed_with=None,
+                           last_success=datetime.now(TIMEZONE).isoformat(timespec="seconds"))
+        result = f"{kind} done, release {release.name} is online"
+        unavailable = store.manifest(release).get("unavailable_sources") if kind != "rebuild" else None
+        if unavailable:
+            result += f", but these sources could not be updated: {', '.join(unavailable)}"
+        notify(f"EV charging app: {result}.")
+        # Old data must not look like a success. A rebuild brings no new data, so it only takes back its own alarm
+        if kind != "rebuild" or (before.get("kind") == "rebuild" and before.get("state") in ("failed", "interrupted")):
+            signal_healthcheck(not unavailable, result)
         log.close()
         return release
 
@@ -526,7 +587,11 @@ def refresh(store: Store, retrain: bool = RETRAIN_MODEL, use_db: bool = True) ->
 
         # Newest charging register; keep the current one if it is not newer or the page cannot be read
         to_delete = dict(REFRESHED_OUTPUTS)
-        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        # A source that is down after all attempts keeps its file of the release online (download.keep_previous)
+        record = partial / "unavailable-sources.txt"
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", PREVIOUS_ENV: str(previous / "data" / "processed"),
+               UNAVAILABLE_ENV: str(record.resolve())}
+        code, unavailable = code_fingerprint(), set()
         register = before.get("register") or {}
         try:
             url, date = discover_register()
@@ -540,28 +605,37 @@ def refresh(store: Store, retrain: bool = RETRAIN_MODEL, use_db: bool = True) ->
                 env["CHARGERS_URL"] = url
         except (OSError, ValueError) as error:
             log(f"WARNING: could not read the register download page ({error}); the current register is kept")
+            unavailable.add(REFRESHED_OUTPUTS["ladesaeulen.json"])
             for name in REGISTER_OUTPUTS:
                 to_delete.pop(name)
 
         delete(processed, to_delete, log, "new downloads")
         delete(processed, RESCORED + ["app/*.json"], log, "scored again with the new data")
         if retrain:
-            delete(processed, RC.model_files(processed) + ["model/rf_*.joblib"], log, "retraining")
-        raw = processed.parent / "raw"
-        raw.mkdir(parents=True)
-        for entry in sorted(store.static_raw.iterdir()) if store.static_raw.is_dir() else []:
-            if not is_downloaded_raw(entry.name):
-                link_or_copy(entry, raw / entry.name)
+            delete(processed, RC.model_files(processed), log, "retraining")
+        link_static_raw(store, processed)
 
         steps = SCORE_STEPS[:2] + (TRAIN_STEPS if retrain else []) + SCORE_STEPS[2:]
         timings = {step: run_step(step, partial, env, log) for step in steps}
+        if record.is_file():
+            unavailable |= {REFRESHED_OUTPUTS.get(name, name) for name in record.read_text(encoding="utf-8").split()}
+            record.unlink()
+        if unavailable:
+            log(f"WARNING: sources that could not be updated: {', '.join(sorted(unavailable))}")
+        # Byte-identical after a rebuild: the source was down and the file of the release online was kept
+        kept = {name: source for name, source in to_delete.items()
+                if (processed / name).is_file() and RC.sha256(processed / name) == RC.sha256(previous / "data" / "processed" / name)}
+        if kept:
+            log(f"WARNING: not refreshed, same as the current release: {', '.join(kept)}")
         processed_meta = json.loads((processed / "model" / "model_meta.json").read_text(encoding="utf-8"))
         manifest = {
             "release": release_id, "created": now.isoformat(timespec="seconds"), "kind": mode,
-            "based_on": previous.name, "register": register, "steps_minutes": timings,
+            "code": code, "based_on": previous.name, "register": register, "steps_minutes": timings,
+            "unavailable_sources": sorted(unavailable),
             "model": {"trained": processed_meta.get("generated"), "variant": processed_meta.get("main_variant"),
                       "retrained_now": retrain},
-            "refreshed_sources": sorted(set(to_delete.values())), "versions": package_versions(),
+            "refreshed_sources": sorted({s for n, s in to_delete.items() if n not in kept}),
+            "kept_files": sorted(kept), "versions": package_versions(),
             "files": file_inventory(processed),
             "frozen_sha256": {name: RC.sha256(processed / name)
                               for name in RC.TRAINING_FILES + RC.model_files(processed) if (processed / name).is_file()},
@@ -569,6 +643,43 @@ def refresh(store: Store, retrain: bool = RETRAIN_MODEL, use_db: bool = True) ->
         return finish(store, partial, release_id, manifest, checks(partial, previous, mode), log, use_db)
 
     return guarded(store, mode, body)
+
+
+def link_static_raw(store: Store, processed: Path) -> None:
+    raw = processed.parent / "raw"
+    raw.mkdir(parents=True)
+    for entry in sorted(store.static_raw.iterdir()) if store.static_raw.is_dir() else []:
+        if not is_downloaded_raw(entry.name):
+            link_or_copy(entry, raw / entry.name)
+
+
+def rebuild(store: Store, use_db: bool = True) -> Path:
+    """New release with the data and the model that are online, computed again with the code that runs now."""
+    previous = store.current()
+    if previous is None:
+        raise RefreshError("nothing is online yet; import the team's data first: python src/refresh.py import <folder>")
+
+    def body(partial: Path, release_id: str, now: datetime, log: Log) -> Path:
+        processed = partial / "data" / "processed"
+        code, before = code_fingerprint(), store.manifest(previous)
+        log(f"Copying release {previous.name}; its data stays, the results are computed with the new code")
+        copy_tree(previous / "data" / "processed", processed)
+        if (previous / "docs" / "results").is_dir():
+            copy_tree(previous / "docs" / "results", partial / "docs" / "results")
+        delete(processed, RESCORED + ["app/*.json"], log, "new code")
+        link_static_raw(store, processed)
+        env = {**os.environ, "PYTHONUNBUFFERED": "1", PREVIOUS_ENV: str(previous / "data" / "processed")}
+        timings = {step: run_step(step, partial, env, log) for step in SCORE_STEPS}
+        kept = ("register", "model", "refreshed_sources", "kept_files", "unavailable_sources", "frozen_sha256")
+        manifest = {
+            **{key: before[key] for key in kept if key in before},
+            "release": release_id, "created": now.isoformat(timespec="seconds"), "data_created": data_date(before),
+            "kind": "rebuild", "code": code, "based_on": previous.name, "steps_minutes": timings,
+            "versions": package_versions(), "files": file_inventory(processed),
+        }
+        return finish(store, partial, release_id, manifest, checks(partial, previous, "rebuild"), log, use_db)
+
+    return guarded(store, "rebuild", body)
 
 
 def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bool = True) -> Path:
@@ -596,16 +707,21 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
                 elif not target.exists() or target.stat().st_size != entry.stat().st_size:
                     shutil.copy2(entry, target)
             log(f"Static inputs in {store.static_raw}: {', '.join(sorted(p.name for p in store.static_raw.iterdir()))}")
-        missing_training = [n for n in RC.TRAINING_FILES if not (processed / n).is_file()]
+        missing_training = [n for n in RC.TRAINING_FILES + RC.INPUT_FILES if not (processed / n).is_file()]
         if missing_training:
-            raise RefreshError(f"the training data is incomplete: {', '.join(missing_training)} missing. These are built "
-                               f"from the weekly history on a team computer (src/extract_occupancy.py, "
-                               f"src/extract_profile.py); copy them into {data / 'processed'} and import again")
-        keep_model = not retrain and has_model(processed)
-        if not keep_model:  # also what was made with an old model, or the steps would skip it
-            delete(processed, RC.model_files(processed) + ["model/rf_*.joblib"] + RESCORED + ["app/*.json"], log, "training")
-        log("Trained model found: kept, candidates and cells are scored with it" if keep_model else
-            "No trained model in the folder: it is trained now (~20-60 min)")
+            raise RefreshError(f"the data folder is incomplete: {', '.join(missing_training)} missing. These are built "
+                               f"on a team computer (src/extract_occupancy.py, src/extract_profile.py, "
+                               f"src/build_future_factors.py) and shared in the team's data folder; copy them into {data / 'processed'} and import again")
+        if retrain:
+            delete(processed, RC.model_files(processed), log, "retraining")
+            log("The model is trained now (~20-60 min)")
+        else:  # never train because of an upload that is not complete: the page would show another model
+            forest = f"model/rf_{model_variant(processed)}.joblib"
+            missing_model = [n for n in RC.MODEL_FILES + [forest] if not (processed / n).is_file()]
+            if missing_model:
+                raise RefreshError(f"the trained model is incomplete: {', '.join(missing_model)} missing. Is the upload "
+                                   f"finished? To train a new model on purpose, add --retrain")
+            log("Trained model found: kept, candidates and cells are scored with it")
         env = {**os.environ, "PYTHONUNBUFFERED": "1"}
         register = {}
         if not (processed / "ladesaeulen.json").is_file():
@@ -613,7 +729,7 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
                 url, date = discover_register()
                 env["CHARGERS_URL"], register = url, {"url": url, "date": date}
             except (OSError, ValueError) as error:
-                log(f"WARNING: register page not readable ({error}); extract.py uses its fixed release")
+                log(f"WARNING: register page not readable ({error}); extract.py tries again")
         else:
             match = re.search(r"(\d{4}-\d{2}-\d{2})", " ".join(p.name for p in (data / "raw").glob("Ladesaeulenregister_*")))
             register = {"url": None, "date": match.group(1) if match else None}
@@ -622,14 +738,14 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
         for entry in sorted(store.static_raw.iterdir()):
             link_or_copy(entry, raw / entry.name)
 
-        steps = SCORE_STEPS[:2] + (TRAIN_STEPS if not keep_model else []) + SCORE_STEPS[2:]
+        steps = SCORE_STEPS[:2] + (TRAIN_STEPS if retrain else []) + SCORE_STEPS[2:]
         timings = {step: run_step(step, partial, env, log) for step in steps}
         meta = json.loads((processed / "model" / "model_meta.json").read_text(encoding="utf-8"))
         manifest = {
             "release": release_id, "created": now.isoformat(timespec="seconds"), "kind": "import",
             "based_on": previous.name if previous else None, "imported_from": str(folder), "register": register,
             "steps_minutes": timings,
-            "model": {"trained": meta.get("generated"), "variant": meta.get("main_variant"), "retrained_now": not keep_model},
+            "model": {"trained": meta.get("generated"), "variant": meta.get("main_variant"), "retrained_now": retrain},
             "versions": package_versions(), "files": file_inventory(processed),
             "frozen_sha256": {name: RC.sha256(processed / name)
                               for name in RC.TRAINING_FILES + RC.model_files(processed) if (processed / name).is_file()},
@@ -642,17 +758,26 @@ def import_release(store: Store, folder: Path, retrain: bool = False, use_db: bo
 def rollback(store: Store, use_db: bool = True) -> Path:
     with store.lock():
         current = store.current()
-        releases = store.complete_releases()
-        if current is None or current not in releases or releases.index(current) == 0:
+        older = [r for r in store.complete_releases()
+                 if current is not None and r.name < current.name and not store.manifest(r).get("withdrawn")]
+        if not older:
             raise RefreshError("there is no older release to go back to")
-        target = releases[releases.index(current) - 1]
+        target = older[-1]
+        problems = RC.check_app_version(target / "data" / "processed", PROJECT / "app" / "app.js")
+        if any(level == RC.ERROR for level, _ in problems):
+            raise RefreshError(f"release {target.name} does not fit the page of the current code, so the page would not "
+                               f"open; put the older code online first: {problems[0][1]}")
         log = Log(LOG_DIR / f"rollback-{target.name}.log")
         if use_db:
             load_database(target / "data" / "processed", target.name, log)
         store.publish(target)
         log(f"Rolled back: {target.name} is online again (was {current.name})")
-        store.write_status(state="ok", message=f"rolled back from {current.name}")
-        notify(f"EV charging app: rolled back to release {target.name}.")
+        manifest = {**store.manifest(current), "withdrawn": datetime.now(TIMEZONE).isoformat(timespec="seconds")}
+        write_whole(current / "release.json", json.dumps(manifest, indent=1, ensure_ascii=False))
+        # Without the pause, the next check would build the same release again: the older data is due for a refresh
+        store.write_status(state="ok", message=f"rolled back from {current.name}", paused=True)
+        log("Automatic updates are paused. When the cause is fixed: python src/refresh.py resume")
+        notify(f"EV charging app: rolled back to release {target.name}. Automatic updates are paused.")
         return target
 
 
@@ -667,7 +792,10 @@ def print_status(store: Store) -> None:
     status = store.read_status()
     print(f"Last run: {status.get('kind')} {status.get('release')} at {status.get('last_attempt')}: {status.get('state')}"
           + (f" ({status.get('message')})" if status.get("message") else ""))
-    print(f"Next refresh: {next_refresh(store, datetime.now(TIMEZONE)) or 'after the first import'}")
+    if status.get("paused"):
+        print("Automatic updates are PAUSED after a rollback. Switch on again: python src/refresh.py resume")
+    else:
+        print(f"Next refresh: {next_refresh(store, datetime.now(TIMEZONE)) or 'after the first import'}")
 
 
 def recover_interrupted(store: Store) -> bool:
@@ -680,6 +808,9 @@ def recover_interrupted(store: Store) -> bool:
         with store.lock():
             for partial in sorted(store.releases.glob("*.partial")) if store.releases.is_dir() else []:
                 shutil.rmtree(partial, ignore_errors=True)
+            name, current = store.read_status().get("release"), store.current()
+            if name and (store.releases / name).is_dir() and (current is None or current.name != name):
+                shutil.rmtree(store.releases / name)  # complete, but killed before it went online
             message = ("the last run stopped without finishing (out of memory, container restart or reboot); "
                        "its unfinished release was deleted, the release online is unchanged")
             store.write_status(state="interrupted", message=message)
@@ -687,8 +818,45 @@ def recover_interrupted(store: Store) -> bool:
         return False
     error_log.log_error("backend:refresh.py", message)
     notify(f"EV charging app: {message}.")
+    signal_healthcheck(False, "an update was interrupted; details: logs/error.log")
     print(f"Scheduler: {message}", flush=True)
     return True
+
+
+def folder_state(folder: Path) -> tuple:
+    """Changes while files are still being copied into the folder."""
+    files = [p.stat() for p in folder.rglob("*") if p.is_file()]
+    return len(files), sum(f.st_size for f in files), max((f.st_mtime for f in files), default=0)
+
+
+def scheduler_check(store: Store, upload: tuple | None = None) -> tuple | None:
+    """One look at the clock. Returns the state of a folder that waits for its import, for the next check."""
+    recover_interrupted(store)
+    now = datetime.now(TIMEZONE)
+    if store.current() is None:
+        seed = Path(AUTO_IMPORT_DIR) if AUTO_IMPORT_DIR else None
+        if seed is None or not any((seed / sub).is_dir() for sub in ("processed", "data/processed")):
+            print(f"Nothing online yet: put the team's data folder into {AUTO_IMPORT_DIR or 'AUTO_IMPORT_DIR'} "
+                  f"or run: python src/refresh.py import <folder>", flush=True)
+            return None
+        if store.read_status().get("last_attempt", "")[:10] == now.date().isoformat():
+            return None  # a failed import is tried again the next day, not every 15 min
+        state = folder_state(seed)
+        if state != upload:
+            print(f"Nothing online yet: {seed} is imported at the next check if no file changes until then", flush=True)
+            return state
+        print(f"Nothing online yet: importing {seed}", flush=True)
+        import_release(store, seed)
+        return None
+    due, why = is_due(store, now)
+    if due:
+        print(f"Refresh due: {why}", flush=True)
+        refresh(store)
+    elif needs_rebuild(store):
+        print("The code that computes the results changed: rebuilding the release that is online", flush=True)
+        rebuild(store)
+    store.write_status()  # keeps /status.json's next refresh current
+    return None
 
 
 def schedule(store: Store) -> None:
@@ -696,26 +864,10 @@ def schedule(store: Store) -> None:
     print(f"Scheduler: refresh every {REFRESH_INTERVAL_DAYS} days at {REFRESH_HOUR:02d}:00 ({TIMEZONE}); "
           f"data in {store.root}", flush=True)
     store.root.mkdir(parents=True, exist_ok=True)
+    upload = None
     while True:
         try:
-            recover_interrupted(store)
-            now = datetime.now(TIMEZONE)
-            if store.current() is None:
-                seed = Path(AUTO_IMPORT_DIR) if AUTO_IMPORT_DIR else None
-                has_data = seed is not None and any((seed / sub).is_dir() for sub in ("processed", "data/processed"))
-                tried_today = store.read_status().get("last_attempt", "")[:10] == now.date().isoformat()
-                if has_data and not tried_today:  # a failed import is tried again the next day, not every 15 min
-                    print(f"Nothing online yet: importing {seed}", flush=True)
-                    import_release(store, seed)
-                elif not has_data:
-                    print(f"Nothing online yet: put the team's data folder into {AUTO_IMPORT_DIR or 'AUTO_IMPORT_DIR'} "
-                          f"or run: python src/refresh.py import <folder>", flush=True)
-            else:
-                due, why = is_due(store, now)
-                if due:
-                    print(f"Refresh due: {why}", flush=True)
-                    refresh(store)
-                store.write_status()  # keeps /status.json's next refresh current
+            upload = scheduler_check(store, upload)
         except Exception as error:  # already logged and reported; try again on a later day
             print(f"Scheduler: {error}", flush=True)
         time.sleep(CHECK_EVERY_SECONDS)
@@ -731,11 +883,15 @@ def main(argv=None) -> int:
     run = commands.add_parser("run", help="refresh now")
     run.add_argument("--retrain", action="store_true", default=RETRAIN_MODEL, help="retrain the model (gated)")
     run.add_argument("--no-db", action="store_true", help="do not load the database")
+    again = commands.add_parser("rebuild", help="compute the release that is online again with the current code")
+    again.add_argument("--no-db", action="store_true", help="do not load the database")
+    commands.add_parser("resume", help="switch automatic updates on again after a rollback")
     commands.add_parser("schedule", help="scheduler loop (the container's command)")
     commands.add_parser("status", help="releases and last result")
     back = commands.add_parser("rollback", help="put the previous release online again")
     back.add_argument("--no-db", action="store_true")
     commands.add_parser("load-db", help="copy the release that is online into the database again")
+    commands.add_parser("test-signal", help="send a test signal to Healthchecks.io")
     args = parser.parse_args(argv)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
@@ -746,6 +902,11 @@ def main(argv=None) -> int:
             import_release(store, args.folder, retrain=args.retrain, use_db=not args.no_db)
         elif args.command == "run":
             refresh(store, retrain=args.retrain, use_db=not args.no_db)
+        elif args.command == "rebuild":
+            rebuild(store, use_db=not args.no_db)
+        elif args.command == "resume":
+            store.write_status(paused=False)
+            print_status(store)
         elif args.command == "schedule":
             schedule(store)
         elif args.command == "status":
@@ -757,6 +918,12 @@ def main(argv=None) -> int:
             if current is None:
                 raise RefreshError("nothing is online")
             load_database(current / "data" / "processed", current.name, Log())
+        elif args.command == "test-signal":
+            if not HEALTHCHECK_URL:
+                raise RefreshError("HEALTHCHECK_URL is not set in .env")
+            if not signal_healthcheck(True, "test signal"):
+                raise RefreshError("the signal did not arrive; check HEALTHCHECK_URL (reason in logs/error.log)")
+            print("The signal arrived at Healthchecks.io.")
     except RefreshError as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1

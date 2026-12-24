@@ -42,7 +42,11 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
   daily occupancy) are left alone. Readers see the complete old or the complete new data.
 - After a successful refresh the downloaded raw files and all but the newest two releases are deleted
   (`KEEP_RELEASES`). The previous release stays for a rollback.
-- If anything fails (download, pipeline step, check, database), the new release is deleted and the current one stays
+- Every download is tried four times and saved only when complete (`src/download.py`). If MobiData BW or OpenStreetMap
+  stays unreachable, the refresh keeps that source's file of the current release and lists it under `kept_files` in
+  `release.json`; the other sources are still refreshed. The release goes online, but the update is reported as a
+  problem (`NOTIFY_URL`, Healthchecks.io, `sources_not_updated` in `/status.json`), so old data is noticed.
+- If anything else fails (pipeline step, check, database), the new release is deleted and the current one stays
   online and untouched. The failure is written to `logs/error.log`, the refresh log and `refresh-status.json`, and
   sent to `NOTIFY_URL` if set. The scheduler tries again the next night.
 - If a refresh is killed from outside (the server runs out of memory, the container restarts, the server
@@ -70,14 +74,17 @@ sites. Instead the refresh keeps the validated model and its training table byte
 of every file) and scores the new candidates and cells with it. The model is changed on purpose only:
 
 - **New occupancy history from the team:** build the training data on the computer with the history, then import the
-  data folder (below). If the folder has no model, it is trained during the import.
+  data folder (below). A folder without the complete model is refused, because an unfinished upload looks the same;
+  `import <folder> --retrain` trains a new model on purpose.
 - **Retrain on the server:** `python src/refresh.py run --retrain`, or `RETRAIN_MODEL=true` in `.env` for every refresh.
   The new model is published only if its spatial cross-validation rank correlation (Spearman) for AC and DC is at most
   `RETRAIN_MAX_SPEARMAN_DROP` (0.05) below the current model's; otherwise the current model stays online.
 
 ## Checks before a release goes online (`src/release_checks.py`)
 
-1. Every file the pages and the model need exists, and every JSON / GeoJSON file can be read.
+1. Every file the pages and the model need exists (also `future_demand_now_bw.xlsx`), every JSON / GeoJSON file can be
+   read, and the page has future demand factors for all 44 districts. Without them the optimizer would only warn and
+   use a flat growth rate.
 2. The page files have the data version `app/app.js` expects.
 3. No refreshed file lost more than 20 % of its rows against the current release (`MAX_ROW_DROP`), which catches a
    broken or partial download.
@@ -107,9 +114,9 @@ BRANCH=main bash setup.sh          # BRANCH=feature/deployment until the pull re
 If the repository is private, clone it with a read-only deploy key first (GitHub: repository -> Settings -> Deploy keys)
 and set `REPO_URL=git@github.com:rolandluh/data_science_project.git`.
 
-**3. Copy the team's data folder** to the server. It must contain the training data and, ideally, the trained model:
+**3. Copy the team's data folder** to the server. It must contain the training data and the trained model:
 `data/processed/` with `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet`, `historie_bw.geojson`,
-`auslastung_stundenprofil_bw.json`, `virtuelle_standorte_bw.parquet` and `model/`, plus `data/raw/` with the files
+`auslastung_stundenprofil_bw.json`, `virtuelle_standorte_bw.parquet`, `future_demand_now_bw.xlsx` and `model/`, plus `data/raw/` with the files
 added by hand (KBA grid, income, traffic counts, street parking). Leave out the weekly history:
 
 ```bash
@@ -117,9 +124,10 @@ added by hand (KBA grid, income, traffic counts, street parking). Leave out the 
 rsync -av --exclude historie --exclude historie_parquet data/ root@<server>:/opt/ev-charging/seed/data/
 ```
 
-The scheduler sees the folder within 15 minutes and imports it (or start it at once:
-`docker compose exec scheduler python src/refresh.py import /seed`). Missing layers are built, a missing model is
-trained, everything is checked, loaded into the database and put online.
+The scheduler imports the folder when no file has changed between two checks (15 to 30 minutes after the upload), or
+start it when the upload is finished: `docker compose exec scheduler python src/refresh.py import /seed`. Missing layers
+are built, everything is checked, loaded into the database and put online. Afterwards the scheduler computes the
+results once with the code on the server (see "Code updates"); the site stays online during that time.
 
 **4. Open the site:** `http://<server IP>/`. For a domain, point its DNS A record at the server, set
 `SITE_ADDRESS=ev.example.de` in `/opt/ev-charging/.env` and run `docker compose up -d`; Caddy gets the certificate.
@@ -131,12 +139,17 @@ docker compose ps                                              # containers and 
 docker compose exec scheduler python src/refresh.py status     # releases, last result, next refresh
 docker compose exec scheduler python src/refresh.py run        # refresh now instead of waiting
 docker compose exec scheduler python src/refresh.py run --retrain
+docker compose exec scheduler python src/refresh.py rebuild    # same data, results computed again with the current code
 docker compose exec scheduler python src/refresh.py rollback   # previous release back online (files and database)
+docker compose exec scheduler python src/refresh.py resume     # automatic updates on again after a rollback
 docker compose exec scheduler python src/refresh.py load-db    # copy the online release into the database again
 docker compose logs -f scheduler                               # what the refresh is doing
 docker compose exec scheduler ls logs                          # error.log and refresh-<release>.log
 curl http://localhost/status.json                              # public status: release, data dates, next refresh
 ```
+
+After a **rollback** automatic updates pause, otherwise the next night would bring the same problem back. `status` and
+`/status.json` show the pause. `resume`, or a successful `run`, `rebuild` or `import`, ends it.
 
 **Database access** (from your computer, through SSH; the database port is never public):
 
@@ -179,6 +192,16 @@ Update the database by hand (what the refresh does): `python src/load_database.p
 `DEPLOY_SSH_KEY` (private key of a key pair whose public key is on the server) and `DEPLOY_KNOWN_HOSTS`
 (output of `ssh-keyscan <server>`). Without them the deploy job does nothing.
 
+After the restart `deploy/check-site.sh` checks that every container runs and that the page and its data open. If not,
+`update.sh` starts the previous code and image again and fails, so the workflow on GitHub turns red.
+
+**New code, same data:** every release stores a fingerprint of the code that computes the results (`params.py`,
+`features.py`, `prepare.py`, `predict.py`, `optimize.py`, `app_data.py`). After an update that changes one of them, for
+example new costs in `params.py`, the scheduler rebuilds the release that is online, without downloads and with the same
+trained model. If the rebuild fails, the current results stay online, the failure is reported, and it is tried again with
+the next code change. When `DATA_VERSION` in `app/app.js` changes, the page shows a message instead of the map until the
+rebuild is finished.
+
 ## Settings (`.env`, template `deploy/.env.example`)
 
 | Setting | Default | Meaning |
@@ -196,6 +219,7 @@ Update the database by hand (what the refresh does): `python src/load_database.p
 | `RETRAIN_MAX_SPEARMAN_DROP` | `0.05` | Largest allowed drop of the rank correlation after a retraining |
 | `MIN_FREE_GB` | `5` | A refresh does not start with less free disk space |
 | `NOTIFY_URL` | empty | Webhook told about every refresh result |
+| `HEALTHCHECK_URL` | empty | Secret address of a check at Healthchecks.io: email when an update fails or does not arrive in time (test: `python src/refresh.py test-signal`) |
 
 ## Limits
 
