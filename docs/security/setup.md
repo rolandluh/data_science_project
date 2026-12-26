@@ -42,7 +42,7 @@ would confirm the stranger's account by accident.
 
 ## Bot protection (Arcjet)
 
-Create a site at https://app.arcjet.com and copy its key into `ARCJET_KEY`. How it works: `bot-protection.md`.
+Create a site at https://app.arcjet.com and copy its key (Configuration, "Project key") into `ARCJET_KEY`. How it works: `bot-protection.md`.
 
 ## Monitoring (healthchecks.io)
 

@@ -13,7 +13,9 @@
 
 - [x] Accounts, guest login, Google login, rate limits, Arcjet, error handling, monitoring, ESLint, tests. Guides: `docs/security/`.
 - [x] Email confirmation by link (`server/src/mail.js`), list of accounts (`npm run accounts`), login requests in the server log, welcome card.
-- [ ] Create the keys (Google, Gmail app password, Arcjet, healthchecks.io) and try each service once for real.
+- [x] Arcjet and healthchecks.io keys set and tried on this computer (26 Dec 2026). Arcjet runs in DRY_RUN there.
+- [ ] healthchecks.io: set the check to period 5 minutes, grace time 10 minutes (it is 30 days and 5 days), then see one alert email arrive.
+- [ ] Create the keys for Google and the Gmail app password and try each once for real.
 - [ ] First start in Docker: not tested on a team computer; the pull request check builds and starts it.
 - [ ] Before merging: an existing server needs `git pull && bash deploy/ensure-secrets.sh` once, and a domain (HTTPS) before people create accounts.
 

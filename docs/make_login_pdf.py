@@ -45,7 +45,7 @@ story = [
         ["What", "Where"],
         ["Health on this computer", "http://localhost:3000/health while the server runs. \"ok\" = server and database work; \"database error\" = the database fails; no answer = the server is off"],
         ["Health of the hosted site", "https://&lt;your domain&gt;/health, or docker compose ps on the server"],
-        ["Email when the server stops", "healthchecks.io, after its free ping address is in HEALTHCHECK_PING_URL (not set up yet)"],
+        ["Email when the server stops", "healthchecks.io, connected on 26 December 2026. The check needs period 5 minutes, grace time 10 minutes"],
         ["Errors", "The window in which npm start runs; hosted: docker compose logs auth"],
         ["Accounts, who used Google", "npm run accounts in the folder server: name, email, Google or password (never shows passwords)"],
         ["Where requests come from", "Lines with login_request in the window of npm start: action, result, shortened internet address, browser. Not saved in the database"],
@@ -87,7 +87,7 @@ story = [
         ["Controllers folder", "Not now", "Makes sense when many more routes come"],
     ], share(27, 23, 50))),
     section("Not tested yet and open steps", *bullets([
-        "Real Google login, real emails, Arcjet with a valid key and monitoring emails need your own free keys (docs/security/setup.md).",
+        "Real Google login and real emails need your own free keys (docs/security/setup.md). Arcjet and healthchecks.io answered with real keys; an alert email was not seen yet.",
         "Docker is not installed on this computer. The pull request check builds and starts the login server.",
         "Log out did not react once during the check by hand and then worked twice. The cause is not known.",
         "The hosted site needs a domain with HTTPS before people create accounts.",
