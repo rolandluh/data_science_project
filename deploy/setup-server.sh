@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # One-time setup of a fresh Ubuntu 22.04 / 24.04 server (VPS) for the EV charging app. Run as root:
 #     curl -fsSL <raw URL of this file> | bash        or        bash deploy/setup-server.sh
-# Installs Docker, a firewall and swap, gets the code, writes .env with a random database password and starts the app.
+# Installs Docker, a firewall, automatic security updates and swap, gets the code, writes .env with a random database
+# password and starts the app. SSH accepts only keys afterwards, if a key is saved (deploy/harden-server.sh).
 # Settings (environment variables): REPO_URL, BRANCH, APP_DIR. Guide: docs/deployment.md
 set -euo pipefail
 
@@ -52,6 +53,7 @@ if [ ! -f .env ]; then
 fi
 bash deploy/ensure-secrets.sh
 mkdir -p seed
+bash deploy/harden-server.sh || echo "WARNING: the server is not hardened, run it again: bash deploy/harden-server.sh"
 
 echo "== 5/5 Start"
 docker compose up -d --build

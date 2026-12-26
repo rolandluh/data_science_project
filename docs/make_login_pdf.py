@@ -23,7 +23,7 @@ def share(*parts):
 
 story = [
     p("Login server: summary of the changes", H1),
-    p("EV charging site recommender, branch feature/auth, 26 December 2026. Not pushed yet.", SMALL),
+    p("EV charging site recommender, branch feature/go-live-protection, 26 December 2026.", SMALL),
     p("The pages now need a login: an account with email and password, Google, or the guest button. "
       "The Python model code did not change.", BODY),
     section("What is new and why", table([
@@ -34,7 +34,12 @@ story = [
         ["jsonwebtoken", "A signed login ticket, valid for 8 hours, in a cookie that scripts cannot read"],
         ["Email confirmation", "A link in an email proves that the address belongs to the person (needs a mailbox)"],
         ["Google login", "Google checks the password; we only receive name and email"],
-        ["Token bucket (rate limit)", "Makes password guessing slow"],
+        ["Token bucket (rate limit)", "Makes password guessing slow; pages, results and error reports are limited too"],
+        ["Forgot password", "A link in an email, works once, for 1 hour (needs a mailbox)"],
+        ["Delete my account, privacy page", "People can remove their data and see what is saved"],
+        ["Daily backup of the accounts", "Kept for 14 days on the hosted server"],
+        ["Browser rules (Content-Security-Policy)", "The browser blocks foreign code on the pages"],
+        ["Server hardening", "Login to the server only with a key, security updates install themselves"],
         ["Arcjet", "Blocks bots and common attacks on the login"],
         ["Global error handling", "Every error has the same format; details stay in the server log"],
         ["healthchecks.io", "Sends an email when the login server stops"],
@@ -52,9 +57,12 @@ story = [
     ], share(27, 73))),
     section("Token bucket numbers", table([
         ["Used for", "At once (capacity)", "New tries (refill rate)", "Every (refill interval)"],
-        ["Log in and create account", "10", "5", "60 seconds"],
+        ["Log in, create account, new password, delete account", "10", "5", "60 seconds"],
         ["All login actions together", "60", "30", "60 seconds"],
-        ["Confirmation emails to one address", "3", "1", "600 seconds"],
+        ["Emails to one address", "3", "1", "600 seconds"],
+        ["Pages and map data", "2000", "1000", "60 seconds"],
+        ["Results from the database", "120", "60", "60 seconds"],
+        ["Error reports", "60", "30", "60 seconds"],
     ], share(37, 21, 22, 20)), p("The numbers are our assumption, not measured. Details: docs/security/bot-protection.md", SMALL)),
     section("The way of one login request",
             code("request -> same website? -> rate limit -> Arcjet -> route (check input, check password) -> answer\n"
@@ -63,13 +71,14 @@ story = [
         ["Part", "Inside?", "Where, or why not"],
         ["Routes", "Yes", "server/src/routes/: auth.routes.js (login), pages.routes.js (pages and data)"],
         ["Middleware", "Yes", "server/src/middleware/: login check, errors, rate limit, Arcjet"],
-        ["Controllers", "No", "The logic is directly in the routes. Not needed at this size: auth.routes.js has 144 lines"],
+        ["Controllers", "No", "The logic is directly in the routes. Not needed at this size: auth.routes.js has about 200 lines"],
         ["User database code", "Yes", "server/src/db.js"],
         ["Input checks", "Yes", "server/src/validate.js"],
     ], share(20, 11, 69))),
-    section("Tests: what is inside", p("30 tests, all passed. They run 93.5 % of the lines of the server code."), table([
+    section("Tests: what is inside", p("41 tests, all passed. They run 94.3 % of the lines of the server code."), table([
         ["Test", "Inside?", "What it checks"],
-        ["User", "Yes", "Create account, bad input, email already used"],
+        ["User", "Yes", "Create account, bad input, email already used, delete account, new password"],
+        ["Backup", "Yes", "One copy per day, old ones deleted, a copy opens again"],
         ["Login", "Yes", "Log in, log out, wrong password, guest, email link, expired and faked tickets"],
         ["Google login", "Partly", "Our part, with a stand-in for Google. Not the real Google service"],
         ["Middleware", "Yes", "Login check, rate limit, error format, Arcjet answers (stand-in)"],
@@ -80,7 +89,6 @@ story = [
     ], share(25, 11, 64))),
     section("Do we need more?", table([
         ["Idea", "Needed?", "Reason"],
-        ["Delete my account", "Yes, before going online", "We save names and emails, so people must be able to have them deleted"],
         ["Tests for the small gaps", "Useful, small", "Failed Google login, error reports from the pages"],
         ["Automatic browser test", "Useful", "Would catch a broken login page or log-out button"],
         ["One test file per topic", "Optional", "Easier to find; does not test more"],
@@ -91,7 +99,7 @@ story = [
         "Docker is not installed on this computer. The pull request check builds and starts the login server.",
         "Log out did not react once during the check by hand and then worked twice. The cause is not known.",
         "The hosted site needs a domain with HTTPS before people create accounts.",
-        "There is no \"forgot password\" yet.",
+        "The server hardening was tested with stand-ins, not on a real server.",
     ])),
 ]
 

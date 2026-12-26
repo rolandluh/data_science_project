@@ -9,11 +9,12 @@ import { rateLimit } from "../middleware/rateLimit.middleware.js";
 import { requestLog } from "../middleware/requestLog.middleware.js";
 import { cookieOptions, endSession, readCookie, sign, startSession, verify } from "../session.js";
 import { TokenBucket } from "../tokenBucket.js";
-import { loginInput, registerInput, safeNext } from "../validate.js";
+import { emailInput, loginInput, newPassword, registerInput, safeNext } from "../validate.js";
 
 const HASH_ROUNDS = 10; // about 0.15 s per login; one more round doubles the time
 const NO_ACCOUNT_HASH = bcrypt.hashSync("no such account", HASH_ROUNDS);
 const CONFIRM_SECONDS = 24 * 3600;
+const RESET_SECONDS = 3600;
 const GOOGLE_COOKIE = "ev_google";
 const GOOGLE_PATH = "/auth/google";
 const GOOGLE_SECONDS = 600;
@@ -52,6 +53,16 @@ export function authRoutes({ config, db, google, mailer, protect }) {
     return Boolean(link) && Number(link.sub) === user.id && link.version === user.token_version;
   }
 
+  async function sendReset(user) {
+    const token = sign({ sub: String(user.id), version: user.token_version }, config, "reset", RESET_SECONDS);
+    try {
+      await mailer.sendReset(user.email, `${config.baseUrl}/login/#reset=${token}`);
+      log("info", "reset_mail_sent", { userId: user.id });
+    } catch (error) {
+      log("error", "mail_failed", { userId: user.id, code: error.code });
+    }
+  }
+
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
@@ -59,8 +70,14 @@ export function authRoutes({ config, db, google, mailer, protect }) {
 
   // Asked for every file or page, so without rate limit and Arcjet
   router.get("/check", login, (req, res) => res.sendStatus(204));
-  router.get("/me", login, (req, res) => res.json(req.user));
-  router.get("/options", (req, res) => res.json({ google: Boolean(google) }));
+  // Caddy asks these two before it passes a request to src/api.py (deploy/Caddyfile)
+  router.get("/limit/api", rateLimit(LIMITS.api), (req, res) => res.sendStatus(204));
+  router.get("/limit/errors", rateLimit(LIMITS.errors), (req, res) => res.sendStatus(204));
+  router.get("/me", login, (req, res) => {
+    const { name, guest, hasPassword } = req.user;
+    res.json({ name, guest, hasPassword });
+  });
+  router.get("/options", (req, res) => res.json({ google: Boolean(google), reset: Boolean(mailer), contact: config.contact }));
 
   router.post("/register", authLimit, passwordLimit, protect, json, async (req, res) => {
     const { email, name, password } = registerInput(req.body);
@@ -98,6 +115,41 @@ export function authRoutes({ config, db, google, mailer, protect }) {
     startSession(res, config, user);
     log("info", "login", { userId: user.id });
     res.json({ next: safeNext(req.query.next) });
+  });
+
+  if (mailer) {
+    // The same answer for every address, and before the email is sent: nobody can find out who has an account
+    router.post("/forgot", authLimit, passwordLimit, protect, json, (req, res) => {
+      const email = emailInput(req.body);
+      limitMail(email);
+      const user = db.userByEmail(email);
+      if (user?.password_hash) sendReset(user);
+      res.status(202).json({ message: "If this email has an account with a password, we sent you a link. It works for 1 hour." });
+    });
+  }
+
+  router.post("/reset", authLimit, passwordLimit, protect, json, async (req, res) => {
+    const password = newPassword(req.body?.password);
+    const link = typeof req.body.token === "string" && verify(req.body.token, config, "reset");
+    const user = link && db.setPassword({ id: Number(link.sub), version: link.version, passwordHash: await bcrypt.hash(password, HASH_ROUNDS) });
+    if (!user) throw new AppError(400, "bad_link", "This link is too old or was already used. Please ask for a new one.");
+    startSession(res, config, user);
+    log("info", "password_reset", { userId: user.id });
+    res.json({ next: safeNext(req.query.next) });
+  });
+
+  // Accounts with a password must enter it again, so nobody can delete an account on a computer that was left open
+  router.post("/delete", authLimit, passwordLimit, protect, json, login, async (req, res) => {
+    if (req.user.guest) throw new AppError(403, "no_account", "Guests have no account to delete.");
+    const { id, password_hash: hash } = db.userById(req.user.id);
+    const password = typeof req.body?.password === "string" ? req.body.password : "";
+    if (hash && !(await bcrypt.compare(password, hash))) {
+      throw new AppError(403, "wrong_password", "The password is wrong. Your account was not deleted.");
+    }
+    db.deleteUser(id);
+    endSession(res, config);
+    log("info", "account_deleted", { userId: id });
+    res.json({ next: "/login/?deleted=1" });
   });
 
   router.post("/guest", authLimit, protect, (req, res) => {

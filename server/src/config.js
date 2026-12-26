@@ -30,6 +30,8 @@ export function loadConfig(env = process.env) {
     secureCookies: baseUrl.protocol === "https:",
     jwtSecret,
     dbPath: env.DB_PATH || path.join(SERVER_DIR, "data", "accounts.db"),
+    backupDir: env.BACKUP_DIR || null,
+    contact: env.CONTACT || null, // who is responsible for the site, shown on the privacy page
     projectRoot: path.resolve(SERVER_DIR, ".."),
     publicDir: path.join(SERVER_DIR, "public"),
     // Which proxy may tell us the visitor's address; empty = none (nobody can fake an address)

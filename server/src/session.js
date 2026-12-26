@@ -40,12 +40,13 @@ export function endSession(res, config) {
   res.clearCookie(COOKIE, cookieOptions(config));
 }
 
-/** { name, guest } of the current visitor, or null. */
+/** { id, name, guest, hasPassword } of the current visitor, or null. */
 export function readSession(req, config, db) {
   const token = readCookie(req, COOKIE);
   const session = token && verify(token, config, "session");
   if (!session) return null;
-  if (session.guest) return { name: "Guest", guest: true };
+  if (session.guest) return { id: null, name: "Guest", guest: true, hasPassword: false };
   const user = db.userById(Number(session.sub));
-  return user && user.token_version === session.version ? { name: user.name, guest: false } : null;
+  if (!user || user.token_version !== session.version) return null;
+  return { id: user.id, name: user.name, guest: false, hasPassword: Boolean(user.password_hash) };
 }

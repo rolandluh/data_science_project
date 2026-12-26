@@ -102,8 +102,8 @@ package versions and a fingerprint of every frozen file.
 **1. Rent a server.** Ubuntu 24.04, 4 processor cores, 8 GB memory, 80 GB disk is comfortable (for example Hetzner
 CX32 / CPX31, about 8 to 15 euros a month). The OpenStreetMap step needs a few GB of memory; the setup adds 4 GB swap.
 
-**2. Run the setup script** as root on the server. It installs Docker and a firewall (only SSH, HTTP and HTTPS open),
-clones the code, writes `.env` with a random database password and starts the containers:
+**2. Run the setup script** as root on the server. It installs Docker, a firewall (only SSH, HTTP and HTTPS open)
+and automatic security updates, clones the code, writes `.env` with a random database password and starts the containers:
 
 ```bash
 ssh root@<server>
@@ -113,6 +113,11 @@ BRANCH=main bash setup.sh          # BRANCH=feature/deployment until the pull re
 
 If the repository is private, clone it with a read-only deploy key first (GitHub: repository -> Settings -> Deploy keys)
 and set `REPO_URL=git@github.com:rolandluh/data_science_project.git`.
+
+The script also runs `deploy/harden-server.sh`: SSH (the remote login) then accepts only keys, no passwords. If no key is
+saved for the user, password login stays on and a warning says what to do. On a server that already exists, run it once:
+`bash deploy/harden-server.sh`. Keep the window open and test the login in a second one. Some security updates need a
+restart; the server does not restart by itself (`ls /var/run/reboot-required`, then `reboot`).
 
 **3. Copy the team's data folder** to the server. It must contain the training data and the trained model:
 `data/processed/` with `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet`, `historie_bw.geojson`,
@@ -211,6 +216,7 @@ rebuild is finished.
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty (button hidden) | "Continue with Google", see `docs/security/setup.md` |
 | `ARCJET_KEY`, `ARCJET_MODE` | empty, `LIVE` | Bot protection, see `docs/security/bot-protection.md` |
 | `HEALTHCHECK_PING_URL` | empty (off) | Monitoring by healthchecks.io |
+| `CONTACT` | empty | Name and email of the person responsible, shown on the public privacy page |
 | `POSTGRES_PASSWORD` | random | Password of the database container |
 | `DATABASE_URL` | the database container | Other Postgres database to load (for example Neon) |
 | `LOAD_DATABASE` | `true` | `false` = no database load |
@@ -237,5 +243,5 @@ rebuild is finished.
   bots and greets people; it does not keep the content secret.
 - Without a domain in `SITE_ADDRESS` the site runs on plain HTTP and passwords travel unencrypted. Set a domain before
   people create accounts.
-- The accounts live in the Docker volume `accounts` and are not backed up; `docs/security/setup.md` has the command.
+- The accounts are copied once per day, but the copies stay on the same server (`docs/security/setup.md`): download them.
 - The JavaScript agreement test of the optimizer is skipped in the image (no Node.js); it still runs on team computers.

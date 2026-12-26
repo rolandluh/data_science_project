@@ -32,6 +32,8 @@ seed/
 # Login server (its accounts in server/data/ are covered by data/ above)
 node_modules/
 !server/.env.example
+# Copies of the accounts (docs/security/setup.md): they hold email addresses
+account-backups/
 
 # Built from docs/devops_changes.md by docs/make_devops_changes_pdf.py; stays on the computer
 docs/devops_changes.pdf

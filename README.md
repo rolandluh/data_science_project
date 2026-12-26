@@ -115,6 +115,11 @@ bash deploy/setup-server.sh                                    # once, as root o
 docker compose exec scheduler python src/refresh.py status     # releases online, last result, next refresh
 ```
 
+## Licence
+
+The code is under the MIT licence (`LICENSE`). The data is not part of it: every source keeps its own licence, see
+`docs/data_sources_summary.md`.
+
 ## Known limits
 
 - The map is checked for syntax and served correctly; layout and speed have not been verified in every browser.

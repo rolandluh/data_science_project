@@ -12,7 +12,7 @@
     "dev": "node --watch --env-file-if-exists=.env src/index.js",
     "accounts": "node --env-file-if-exists=.env src/accounts.js",
     "lint": "eslint .",
-    "test": "node --test",
+    "test": "node --test \"test/*.test.js\"",
     "check": "npm run lint && npm test"
   },
   "dependencies": {

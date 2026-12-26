@@ -46,6 +46,8 @@ export async function initAccount() {
   }
 
   if (justLoggedIn) welcome(user);
+  document.getElementById("account-link").hidden = user.guest;
+  document.getElementById("account-links").hidden = false;
   const button = document.getElementById("logout");
   button.textContent = user.guest ? "Log in" : "Log out";
   button.title = user.guest ? "You are here as a guest" : `Logged in as ${user.name}`;

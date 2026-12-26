@@ -1975,3 +1975,8 @@
     animation: none;
   }
 }
+
+.sidebar-foot a {
+  margin-right: 14px;
+  color: inherit;
+}

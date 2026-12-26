@@ -16,6 +16,9 @@
 - [x] Arcjet and healthchecks.io keys set and tried on this computer (26 Dec 2026). Arcjet runs in DRY_RUN there.
 - [ ] healthchecks.io: set the check to period 5 minutes, grace time 10 minutes (it is 30 days and 5 days), then see one alert email arrive.
 - [ ] Create the keys for Google and the Gmail app password and try each once for real.
+- [x] Before going live (26 Dec 2026, branch `feature/go-live-protection`): daily backup of the accounts, limits for `/api/`, `/log-error` and pages, delete my account, privacy page, forgot password, browser rules on the map pages, SSH only with keys, automatic security updates, licence.
+- [ ] Team: agree on the MIT licence, read the privacy page and set `CONTACT` in the server's `.env`.
+- [ ] On the hosted server: run `bash deploy/harden-server.sh` once, try one restore (`docs/security/setup.md`), download a backup now and then.
 - [ ] First start in Docker: not tested on a team computer; the pull request check starts everything and opens the page.
 - [ ] Decide: the results interface `/api/` (`src/api.py`) is open without login on the hosted site, the pages are not.
 - [ ] Before merging: in `/opt/ev-charging` on an existing server run `echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env` once (otherwise the first update is undone), and a domain (HTTPS) before people create accounts.

@@ -4,7 +4,10 @@ import { isIPv6 } from "node:net";
 import { log } from "../log.js";
 import { visitorKey } from "./rateLimit.middleware.js";
 
-const ACTIONS = { "/login": "login", "/register": "register", "/guest": "guest", "/google/callback": "google" };
+const ACTIONS = {
+  "/login": "login", "/register": "register", "/guest": "guest", "/google/callback": "google",
+  "/forgot": "forgot", "/reset": "reset", "/delete": "delete",
+};
 const BROWSERS = [["Edg", "Edge"], ["OPR/", "Opera"], ["Firefox/", "Firefox"], ["Chrome/", "Chrome"], ["Safari/", "Safari"]];
 const DEVICES = [["iPhone", "iPhone"], ["iPad", "iPad"], ["Android", "Android"], ["Windows", "Windows"], ["Mac OS", "Mac"], ["Linux", "Linux"]];
 

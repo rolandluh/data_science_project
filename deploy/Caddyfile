@@ -10,16 +10,25 @@
 	}
 }
 
+# Counts the requests of each visitor (server/src/limits.js): 204 = go on, 429 = too many
+(limited) {
+	forward_auth auth:3000 {
+		uri /auth/limit/{args[0]}
+	}
+}
+
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 
 	# Frontend errors: the pages post them here, src/api.py writes them to logs/error.log
 	handle /log-error {
+		import limited errors
 		reverse_proxy api:8000
 	}
 
 	# Results from the database (Flask, src/api.py)
 	handle /api/* {
+		import limited api
 		reverse_proxy api:8000
 	}
 
@@ -53,6 +62,8 @@
 	# Pages: recommender (app/), data explorer (explorer/), concept mock-up (mockup/)
 	handle {
 		import login_required
+		# What the browser may load; the same line as in server/src/contentPolicy.js
+		header Content-Security-Policy "default-src 'self'; script-src 'self' https://unpkg.com/leaflet@1.9.4/ https://unpkg.com/leaflet.markercluster@1.5.3/ https://unpkg.com/leaflet.heat@0.2.0/ https://unpkg.com/exceljs@4.4.0/; style-src 'self' 'unsafe-inline' https://unpkg.com/leaflet@1.9.4/ https://unpkg.com/leaflet.markercluster@1.5.3/ https://unpkg.com/leaflet.heat@0.2.0/; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com/leaflet@1.9.4/ https://unpkg.com/leaflet.markercluster@1.5.3/ https://unpkg.com/leaflet.heat@0.2.0/; frame-src https://www.google.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
 		redir / /app/ 302
 		root * /srv/site
 		header Cache-Control "no-cache"

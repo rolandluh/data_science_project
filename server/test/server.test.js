@@ -1,55 +1,10 @@
-// The whole server over real HTTP, with a database in memory. Google and Arcjet are replaced by small stand-ins.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 
 import jwt from "jsonwebtoken";
 
-import { createApp } from "../src/app.js";
-import { loadConfig } from "../src/config.js";
-import { openDatabase } from "../src/db.js";
 import { LIMITS } from "../src/limits.js";
-
-const root = mkdtempSync(path.join(tmpdir(), "ev-server-"));
-const put = (name, content) => {
-  mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-  writeFileSync(path.join(root, name), content);
-};
-put("app/index.html", "<h1>map</h1>");
-put("data/processed/app/sites.json", "[1]");
-put("data/processed/model/secret.json", "{}");
-put("data/processed/table.parquet", "x");
-put(".env", "SECRET=1");
-
-const cleanups = [() => rmSync(root, { recursive: true, force: true })];
-after(async () => {
-  for (const cleanup of cleanups.reverse()) await cleanup();
-});
-
-const SECRET = "test-secret-".repeat(4);
-const PERSON = { name: "Ada", email: "ada@example.org", password: "a long test password" };
-
-async function start({ google = null, mailer = null, arcjet = null } = {}) {
-  const config = { ...loadConfig({ JWT_SECRET: SECRET }), projectRoot: root };
-  const db = openDatabase(":memory:");
-  const server = createApp({ config, db, google, mailer, arcjet }).listen(0);
-  await new Promise((resolve) => server.once("listening", resolve));
-  cleanups.push(() => db.close(), () => new Promise((resolve) => {
-    server.close(resolve);
-    server.closeAllConnections();
-  }));
-  const base = `http://127.0.0.1:${server.address().port}`;
-  const call = (url, { cookie, headers, ...options } = {}) =>
-    fetch(base + url, { redirect: "manual", ...options, headers: { ...headers, ...(cookie && { cookie }) } });
-  const post = (url, body, options = {}) =>
-    call(url, { ...options, method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json", ...options.headers } });
-  return { db, call, post };
-}
-
-const cookieOf = (response, name = "ev_session") =>
-  response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`))?.split(";")[0];
+import { cookieOf, fakeGoogle, fakeMailer, PERSON, SECRET, start } from "./helpers.js";
 
 test("register, see the own name, log out, log in again", async () => {
   const { call, post, db } = await start();
@@ -59,7 +14,7 @@ test("register, see the own name, log out, log in again", async () => {
   const setCookie = registered.headers.getSetCookie()[0];
   assert.match(setCookie, /HttpOnly/);
   assert.match(setCookie, /SameSite=Lax/);
-  assert.deepEqual(await (await call("/auth/me", { cookie: cookieOf(registered) })).json(), { name: "Ada", guest: false });
+  assert.deepEqual(await (await call("/auth/me", { cookie: cookieOf(registered) })).json(), { name: "Ada", guest: false, hasPassword: true });
 
   const stored = db.userByEmail("ada@example.org");
   assert.match(stored.password_hash, /^\$2[aby]\$10\$/);
@@ -101,7 +56,7 @@ test("pages and data need a login, a guest may see them", async () => {
   assert.equal((await call("/app/", { cookie })).status, 200);
   assert.equal((await call("/data/processed/app/sites.json", { cookie })).status, 200);
   assert.equal((await call("/auth/check", { cookie })).status, 204);
-  assert.deepEqual(await (await call("/auth/me", { cookie })).json(), { name: "Guest", guest: true });
+  assert.deepEqual(await (await call("/auth/me", { cookie })).json(), { name: "Guest", guest: true, hasPassword: false });
 });
 
 test("model files, tables and settings are never served", async () => {
@@ -167,11 +122,6 @@ test("health is 200, and 503 when the database fails", async () => {
   assert.equal((await call("/health")).status, 503);
 });
 
-const fakeGoogle = (profile) => ({
-  start: () => ({ url: "https://accounts.google.com/x", state: "the-state", verifier: "v" }),
-  profile: async () => profile,
-});
-
 test("Google login creates the account and returns to the wanted page", async () => {
   const { call } = await start({ google: fakeGoogle({ googleId: "g1", email: "Ada@example.org", verified: true, name: "Ada" }) });
   const begin = await call("/auth/google?next=/explorer/");
@@ -203,11 +153,6 @@ test("an unverified Google email is refused", async () => {
   const cookie = cookieOf(await call("/auth/google"), "ev_google");
   assert.equal((await call("/auth/google/callback?code=c&state=the-state", { cookie })).headers.get("location"), "/login/?error=google");
 });
-
-function fakeMailer() {
-  const sent = [];
-  return { sent, sendConfirmation: async (to, link) => { sent.push({ to, token: new URL(link).hash.replace("#confirm=", "") }); } };
-}
 
 test("with a mailbox, the account works only after the link in the email", async () => {
   const mailer = fakeMailer();

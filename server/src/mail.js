@@ -1,4 +1,4 @@
-// Sends the "confirm your email" message through a normal mailbox (default: Gmail with an app password).
+// Sends the links to confirm an email or choose a new password through a normal mailbox (default: Gmail with an app password).
 import nodemailer from "nodemailer";
 
 export function confirmationMail(link) {
@@ -12,6 +12,17 @@ export function confirmationMail(link) {
   };
 }
 
+export function resetMail(link) {
+  return {
+    subject: "Choose a new password - EV charging site recommender",
+    text: `Hello,\n\nplease open this link to choose a new password:\n\n${link}\n\n` +
+      "The link works once, for 1 hour. If you did not ask for it, ignore this email; your password stays the same.\n",
+    html: `<p>Hello,</p><p>please click the link to choose a new password:</p>
+<p><a href="${link}">Choose a new password</a></p>
+<p>The link works once, for 1 hour. If you did not ask for it, ignore this email; your password stays the same.</p>`,
+  };
+}
+
 export function createMailer({ host, user, password }) {
   const transport = nodemailer.createTransport({
     host,
@@ -22,9 +33,11 @@ export function createMailer({ host, user, password }) {
     greetingTimeout: 10_000,
     socketTimeout: 15_000,
   });
+  const send = (to, mail) =>
+    transport.sendMail({ from: { name: "EV charging site recommender", address: user }, to: { name: "", address: to }, ...mail });
   return {
-    sendConfirmation: (to, link) =>
-      transport.sendMail({ from: { name: "EV charging site recommender", address: user }, to: { name: "", address: to }, ...confirmationMail(link) }),
+    sendConfirmation: (to, link) => send(to, confirmationMail(link)),
+    sendReset: (to, link) => send(to, resetMail(link)),
     /** Rejects if the mailbox refuses the login. */
     check: () => transport.verify(),
   };

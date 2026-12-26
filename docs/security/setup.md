@@ -71,15 +71,46 @@ internet address is shortened (`203.0.113.x`). With a key, the Arcjet dashboard 
 
 On the hosted server: `docker compose exec auth node src/accounts.js`. The list contains email addresses, keep it private.
 
-Backup on the hosted server, in `/opt/ev-charging`:
+**Forgot password.** The login page shows "Forgot password?" when a mailbox is set up (see above). The link in the email
+works once, for 1 hour, and ends all old logins of the account. Accounts with Google have no password here, so they get
+no email; the page gives the same answer to everybody, so nobody can find out who has an account.
+
+**Delete my account.** Link "My account" at the bottom left of the map. It asks for the password (not for Google accounts)
+and removes the account at once. Copies of it disappear with the backups after 14 days.
+
+**Privacy page.** `/login/privacy.html`, open without login. Set `CONTACT` (name and email of the person responsible);
+without it the page says that the contact is missing. The text is our own summary, not checked by a lawyer: read it before
+going online and change it when a service is added or removed.
+
+## Backup of the accounts
+
+The hosted server makes one copy per day by itself, checks that it can be opened and keeps the last 14 days
+(`server/src/backup.js`, Docker volume `account-backups`). If a copy fails, the monitoring sends the alert. On your own
+computer it is off; set `BACKUP_DIR` in `server/.env` to switch it on.
+
+All commands run on the hosted server, in `/opt/ev-charging`. List the copies:
 
 ```bash
-docker compose stop auth && docker compose cp auth:/accounts/accounts.db ./accounts-backup.db && docker compose start auth
+docker compose exec auth ls -l /backups
 ```
 
-Nobody can open the pages during these few seconds. The backup contains email addresses: keep it private and out of Git.
+**The copies are on the same server.** If the whole server is lost, they are lost too, so download them now and then.
+They contain email addresses: keep them private and out of Git.
 
-There is no "forgot password" yet.
+```bash
+docker compose cp auth:/backups ./account-backups                    # on the server
+scp -r root@<server>:/opt/ev-charging/account-backups .              # on your computer
+```
+
+**Restore a copy** (put in the date). Everything since that day is lost, and accounts deleted since then come back:
+delete those again. Nobody can open the pages during these few seconds.
+
+```bash
+docker compose stop auth
+docker compose run --rm --no-deps auth sh -c "cp /backups/accounts-2027-01-15.db /accounts/accounts.db && rm -f /accounts/accounts.db-journal"
+docker compose start auth
+docker compose exec auth node src/accounts.js                        # are the accounts there?
+```
 
 ## Error handling
 

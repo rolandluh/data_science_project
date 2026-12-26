@@ -58,8 +58,11 @@ services:
       ARCJET_KEY: ${ARCJET_KEY:-}
       ARCJET_MODE: ${ARCJET_MODE:-LIVE}
       HEALTHCHECK_PING_URL: ${HEALTHCHECK_PING_URL:-}
+      BACKUP_DIR: /backups # one copy per day (server/src/backup.js)
+      CONTACT: ${CONTACT:-}
     volumes:
       - accounts:/accounts
+      - account-backups:/backups
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
       interval: 30s
@@ -127,6 +130,7 @@ volumes:
   ev-data: # releases, static inputs, refresh status
   ev-logs: # error.log and one refresh log per run
   accounts: # user accounts of the login (SQLite)
+  account-backups: # the copies of the last 14 days
   pgdata:
   caddy-data:
   caddy-config:

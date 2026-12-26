@@ -4,8 +4,10 @@ import path from "node:path";
 import express, { Router } from "express";
 
 import { AppError } from "../errors.js";
+import { LIMITS } from "../limits.js";
 import { log } from "../log.js";
 import { requireLogin } from "../middleware/auth.middleware.js";
+import { rateLimit } from "../middleware/rateLimit.middleware.js";
 
 // Plain names only, so "..", "//" or encoded characters cannot lead around the model/ rule
 const PUBLIC_DATA = /^\/(?!model\/)(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.(?:json|geojson)$/i;
@@ -25,7 +27,7 @@ export function pageRoutes({ config, db }) {
     }
     next();
   }, files(path.join(config.projectRoot, "data", "processed")));
-  router.post("/log-error", express.json({ limit: "20kb" }), (req, res) => {
+  router.post("/log-error", rateLimit(LIMITS.errors), express.json({ limit: "20kb" }), (req, res) => {
     const cut = (value, length) => String(value ?? "").slice(0, length);
     log("error", "frontend", { message: cut(req.body?.message, 2000), url: cut(req.body?.url, 300), stack: cut(req.body?.stack, 4000) });
     res.sendStatus(204);
