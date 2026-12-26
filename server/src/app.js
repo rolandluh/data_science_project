@@ -16,7 +16,7 @@ const loginHeaders = helmet({
 });
 const pageHeaders = helmet({ ...common, contentSecurityPolicy: false }); // the pages load Leaflet and tiles from other servers
 
-export function createApp({ config, db, google = null, arcjet = null }) {
+export function createApp({ config, db, google = null, mailer = null, arcjet = null }) {
   const app = express();
   app.set("trust proxy", config.trustProxy);
   app.use((req, res, next) => (/^\/(login|auth)(\/|$)/.test(req.path) ? loginHeaders : pageHeaders)(req, res, next));
@@ -24,7 +24,7 @@ export function createApp({ config, db, google = null, arcjet = null }) {
     const ok = db.isHealthy();
     res.status(ok ? 200 : 503).json({ status: ok ? "ok" : "database error", uptimeSeconds: Math.round(process.uptime()) });
   });
-  app.use("/auth", authRoutes({ config, db, google, protect: botProtection(arcjet) }));
+  app.use("/auth", authRoutes({ config, db, google, mailer, protect: botProtection(arcjet) }));
   app.use(pageRoutes({ config, db }));
   app.use(notFound);
   app.use(errorHandler);

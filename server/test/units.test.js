@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { loadConfig } from "../src/config.js";
+import { openDatabase } from "../src/db.js";
 import { createGoogle } from "../src/google.js";
+import { confirmationMail } from "../src/mail.js";
 import { visitorKey } from "../src/middleware/rateLimit.middleware.js";
 import { reportHealth } from "../src/monitor.js";
 import { TokenBucket } from "../src/tokenBucket.js";
@@ -41,6 +47,7 @@ test("settings are checked at the start", () => {
   assert.throws(() => loadConfig({ NODE_ENV: "production" }), /JWT_SECRET/);
   assert.throws(() => loadConfig({ JWT_SECRET: "short" }), /JWT_SECRET/);
   assert.throws(() => loadConfig({ GOOGLE_CLIENT_ID: "id" }), /GOOGLE_CLIENT_SECRET/);
+  assert.throws(() => loadConfig({ SMTP_USER: "me@example.org" }), /SMTP_PASSWORD/);
   assert.throws(() => loadConfig({ ARCJET_MODE: "ON" }), /ARCJET_MODE/);
   assert.equal(loadConfig({ BASE_URL: "https://ev.example.org" }).secureCookies, true);
   assert.equal(loadConfig({}).arcjet, null);
@@ -54,6 +61,27 @@ test("the address of the Google login has state and the code challenge", () => {
   assert.equal(query.get("redirect_uri"), "http://localhost:3000/auth/google/callback");
   assert.equal(query.get("code_challenge_method"), "S256");
   assert.ok(!url.includes(verifier));
+});
+
+test("an older database keeps its accounts and gets the new column", () => {
+  const folder = mkdtempSync(path.join(tmpdir(), "ev-db-"));
+  const file = path.join(folder, "accounts.db");
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password_hash TEXT,
+              google_id TEXT UNIQUE, token_version INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP) STRICT;
+            INSERT INTO users (email, name) VALUES ('ada@example.org', 'Ada');`);
+  old.close();
+  for (let start = 0; start < 2; start++) {
+    const db = openDatabase(file);
+    assert.deepEqual(db.allUsers().map((user) => [user.name, user.email_verified]), [["Ada", 0]]);
+    db.close();
+  }
+  rmSync(folder, { recursive: true });
+});
+
+test("the confirmation email contains the link as text and as a button", () => {
+  const { text, html } = confirmationMail("http://localhost:3000/login/#confirm=abc");
+  for (const body of [text, html]) assert.ok(body.includes("http://localhost:3000/login/#confirm=abc"));
 });
 
 test("monitoring reports success and failure, and survives an outage", async () => {

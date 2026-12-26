@@ -15,23 +15,36 @@ export function openDatabase(file) {
       password_hash TEXT,                        -- empty for accounts that only use Google
       google_id     TEXT UNIQUE,
       token_version INTEGER NOT NULL DEFAULT 0,  -- raising it ends all sessions of the account
-      created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      email_verified INTEGER NOT NULL DEFAULT 0  -- 1 = the owner opened the link in our email, or uses Google
     ) STRICT;`);
+  // Databases from before the email confirmation
+  if (!db.prepare("PRAGMA table_info(users)").all().some((column) => column.name === "email_verified")) {
+    db.exec("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0");
+  }
 
   const byId = db.prepare("SELECT * FROM users WHERE id = ?");
   const byEmail = db.prepare("SELECT * FROM users WHERE email = ?");
   const byGoogle = db.prepare("SELECT * FROM users WHERE google_id = ?");
-  const insert = db.prepare(`INSERT INTO users (email, name, password_hash, google_id) VALUES (?, ?, ?, ?)
+  const insert = db.prepare(`INSERT INTO users (email, name, password_hash, google_id, email_verified) VALUES (?, ?, ?, ?, ?)
                              ON CONFLICT DO NOTHING RETURNING *`);
-  const link = db.prepare(`UPDATE users SET google_id = ?, password_hash = NULL, token_version = token_version + 1
+  const link = db.prepare(`UPDATE users SET google_id = ?, password_hash = NULL, email_verified = 1, token_version = token_version + 1
                            WHERE id = ? RETURNING *`);
+  const replace = db.prepare(`UPDATE users SET name = ?, password_hash = ?, token_version = token_version + 1
+                              WHERE email = ? AND email_verified = 0 AND google_id IS NULL RETURNING *`);
+  const confirm = db.prepare("UPDATE users SET email_verified = 1 WHERE id = ?");
+  const all = db.prepare("SELECT * FROM users ORDER BY id");
   const ping = db.prepare("SELECT 1");
 
   return {
     userById: (id) => byId.get(id),
     userByEmail: (email) => byEmail.get(email),
     /** The new user, or undefined if the email is taken. */
-    createUser: ({ email, name, passwordHash = null, googleId = null }) => insert.get(email, name, passwordHash, googleId),
+    createUser: ({ email, name, passwordHash = null, googleId = null }) => insert.get(email, name, passwordHash, googleId, 0),
+    /** A new registration for an address nobody confirmed yet wins over the old one. Undefined if it is confirmed. */
+    replaceUnconfirmed: ({ email, name, passwordHash }) => replace.get(name, passwordHash, email),
+    confirmEmail: (id) => confirm.run(id),
+    allUsers: () => all.all(),
     /** Find or create the account of a verified Google profile.
      *  We never check that a password account owns its email address, but Google does. So when Google proves the owner,
      *  the old password and sessions end: a stranger could have registered that address before. */
@@ -39,7 +52,7 @@ export function openDatabase(file) {
       const known = byGoogle.get(googleId);
       if (known) return known;
       const sameEmail = byEmail.get(email);
-      return sameEmail ? link.get(googleId, sameEmail.id) : insert.get(email, name, null, googleId);
+      return sameEmail ? link.get(googleId, sameEmail.id) : insert.get(email, name, null, googleId, 1);
     },
     isHealthy() {
       try {

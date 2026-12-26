@@ -4,6 +4,7 @@ import { loadConfig } from "./config.js";
 import { openDatabase } from "./db.js";
 import { createGoogle } from "./google.js";
 import { log } from "./log.js";
+import { createMailer } from "./mail.js";
 import { createArcjet } from "./middleware/arcjet.middleware.js";
 import { startMonitor } from "./monitor.js";
 
@@ -14,9 +15,11 @@ process.on("uncaughtException", (error) => {
 
 const config = loadConfig();
 const db = openDatabase(config.dbPath);
+const mailer = config.mail && createMailer(config.mail);
 const app = createApp({
   config,
   db,
+  mailer,
   google: config.google && createGoogle(config.google, config.baseUrl),
   arcjet: config.arcjet && createArcjet(config.arcjet),
 });
@@ -29,11 +32,16 @@ const server = app.listen(config.port, (error) => {
   log("info", "started", {
     open: `${config.baseUrl}/app/`,
     google: Boolean(config.google),
+    emailConfirmation: Boolean(mailer),
     arcjet: config.arcjet?.mode ?? "off (no ARCJET_KEY)",
     monitoring: Boolean(config.healthcheckUrl),
   });
   if (config.production && !config.secureCookies) log("warn", "no_https", { message: "Passwords travel unencrypted. Set a domain and BASE_URL=https://..." });
 });
+mailer?.check().then(
+  () => log("info", "mail_ready"),
+  (error) => log("error", "mail_login_failed", { code: error.code, message: "Check SMTP_USER and SMTP_PASSWORD (Gmail needs an app password)" }),
+);
 startMonitor(config.healthcheckUrl, db.isHealthy);
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

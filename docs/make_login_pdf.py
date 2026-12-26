@@ -32,6 +32,7 @@ story = [
         ["Greeting after the login", "The first thing people see: \"Hello Ada, how are you doing? Welcome!\""],
         ["bcryptjs", "Passwords are saved only as a hash (a scrambled form that cannot be turned back)"],
         ["jsonwebtoken", "A signed login ticket, valid for 8 hours, in a cookie that scripts cannot read"],
+        ["Email confirmation", "A link in an email proves that the address belongs to the person (needs a mailbox)"],
         ["Google login", "Google checks the password; we only receive name and email"],
         ["Token bucket (rate limit)", "Makes password guessing slow"],
         ["Arcjet", "Blocks bots and common attacks on the login"],
@@ -44,6 +45,7 @@ story = [
         ["Used for", "At once (capacity)", "New tries (refill rate)", "Every (refill interval)"],
         ["Log in and create account", "10", "5", "60 seconds"],
         ["All login actions together", "60", "30", "60 seconds"],
+        ["Confirmation emails to one address", "3", "1", "600 seconds"],
     ], share(37, 21, 22, 20)), p("The numbers are our assumption, not measured. Details: docs/security/bot-protection.md", SMALL)),
     section("The way of one login request",
             code("request -> same website? -> rate limit -> Arcjet -> route (check input, check password) -> answer\n"
@@ -52,14 +54,14 @@ story = [
         ["Part", "Inside?", "Where, or why not"],
         ["Routes", "Yes", "server/src/routes/: auth.routes.js (login), pages.routes.js (pages and data)"],
         ["Middleware", "Yes", "server/src/middleware/: login check, errors, rate limit, Arcjet"],
-        ["Controllers", "No", "The logic is directly in the routes. Not needed at this size: auth.routes.js has 99 lines"],
+        ["Controllers", "No", "The logic is directly in the routes. Not needed at this size: auth.routes.js has 144 lines"],
         ["User database code", "Yes", "server/src/db.js"],
         ["Input checks", "Yes", "server/src/validate.js"],
     ], share(20, 11, 69))),
-    section("Tests: what is inside", p("21 tests, all passed. They run 94.8 % of the lines of the server code."), table([
+    section("Tests: what is inside", p("28 tests, all passed. They run 93.2 % of the lines of the server code."), table([
         ["Test", "Inside?", "What it checks"],
         ["User", "Yes", "Create account, bad input, email already used"],
-        ["Login", "Yes", "Log in, log out, wrong password, guest, expired and faked tickets"],
+        ["Login", "Yes", "Log in, log out, wrong password, guest, email link, expired and faked tickets"],
         ["Google login", "Partly", "Our part, with a stand-in for Google. Not the real Google service"],
         ["Middleware", "Yes", "Login check, rate limit, error format, Arcjet answers (stand-in)"],
         ["Routes and files", "Yes", "Pages need a login; model files and settings are never sent"],
@@ -76,11 +78,11 @@ story = [
         ["Controllers folder", "Not now", "Makes sense when many more routes come"],
     ], share(27, 23, 50))),
     section("Not tested yet and open steps", *bullets([
-        "Real Google login, Arcjet with a valid key and monitoring emails need your own free keys (docs/security/setup.md).",
+        "Real Google login, real emails, Arcjet with a valid key and monitoring emails need your own free keys (docs/security/setup.md).",
         "Docker is not installed on this computer. The pull request check builds and starts the login server.",
         "Log out did not react once during the check by hand and then worked twice. The cause is not known.",
         "The hosted site needs a domain with HTTPS before people create accounts.",
-        "There is no \"forgot password\", because the server cannot send emails.",
+        "There is no \"forgot password\" yet.",
     ])),
 ]
 

@@ -14,6 +14,7 @@ Every visitor has a bucket with tokens. One request costs one token. Without a t
 | Bucket | Used for | Capacity | Refill rate | Refill interval |
 |---|---|---|---|---|
 | `password` | Log in, create account (shared) | 10 | 5 | 60 s |
+| `mail` | Confirmation emails to one address, whoever asks | 3 | 1 | 600 s |
 | `auth` | All login actions together: log in, create account, guest, Google | 60 | 30 | 60 s |
 
 Example for `password`: 10 attempts at once are fine, the 11th is refused. After 60 seconds 5 more are possible. One

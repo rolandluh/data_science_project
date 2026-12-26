@@ -19,6 +19,7 @@ export function loadConfig(env = process.env) {
   if (Boolean(env.GOOGLE_CLIENT_ID) !== Boolean(env.GOOGLE_CLIENT_SECRET)) {
     throw new Error("Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither");
   }
+  if (Boolean(env.SMTP_USER) !== Boolean(env.SMTP_PASSWORD)) throw new Error("Set both SMTP_USER and SMTP_PASSWORD, or neither");
   const arcjetMode = env.ARCJET_MODE || (production ? "LIVE" : "DRY_RUN");
   if (!["LIVE", "DRY_RUN"].includes(arcjetMode)) throw new Error("ARCJET_MODE must be LIVE or DRY_RUN");
 
@@ -34,6 +35,9 @@ export function loadConfig(env = process.env) {
     // Which proxy may tell us the visitor's address; empty = none (nobody can fake an address)
     trustProxy: env.TRUST_PROXY || false,
     google: env.GOOGLE_CLIENT_ID ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : null,
+    mail: env.SMTP_USER
+      ? { host: env.SMTP_HOST || "smtp.gmail.com", user: env.SMTP_USER, password: env.SMTP_PASSWORD }
+      : null,
     arcjet: env.ARCJET_KEY ? { key: env.ARCJET_KEY, mode: arcjetMode } : null,
     healthcheckUrl: env.HEALTHCHECK_PING_URL ? new URL(env.HEALTHCHECK_PING_URL).href.replace(/\/$/, "") : null,
   };

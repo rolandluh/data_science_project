@@ -12,7 +12,8 @@
 ## P1: login server (`server/`, 26 Dec 2026, branch `feature/auth`)
 
 - [x] Accounts, guest login, Google login, rate limits, Arcjet, error handling, monitoring, ESLint, tests. Guides: `docs/security/`.
-- [ ] Create the keys (Google, Arcjet, healthchecks.io) and try each service once for real.
+- [x] Email confirmation by link (`server/src/mail.js`), list of accounts (`npm run accounts`).
+- [ ] Create the keys (Google, Gmail app password, Arcjet, healthchecks.io) and try each service once for real.
 - [ ] First start in Docker: not tested on a team computer; the pull request check builds and starts it.
 - [ ] Before merging: an existing server needs `git pull && bash deploy/ensure-secrets.sh` once, and a domain (HTTPS) before people create accounts.
 

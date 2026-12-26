@@ -131,3 +131,4 @@ button:disabled { cursor: progress; opacity: 0.6; }
 .or::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 
 .message { margin: 16px 0 0; padding: 10px 12px; border-radius: 6px; background: var(--danger-soft); color: var(--danger); font-size: 14px; }
+.message.good { background: transparent; border: 1px solid var(--accent); color: var(--text); }

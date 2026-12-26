@@ -31,10 +31,10 @@ after(async () => {
 const SECRET = "test-secret-".repeat(4);
 const PERSON = { name: "Ada", email: "ada@example.org", password: "a long test password" };
 
-async function start({ google = null, arcjet = null } = {}) {
+async function start({ google = null, mailer = null, arcjet = null } = {}) {
   const config = { ...loadConfig({ JWT_SECRET: SECRET }), projectRoot: root };
   const db = openDatabase(":memory:");
-  const server = createApp({ config, db, google, arcjet }).listen(0);
+  const server = createApp({ config, db, google, mailer, arcjet }).listen(0);
   await new Promise((resolve) => server.once("listening", resolve));
   cleanups.push(() => db.close(), () => new Promise((resolve) => {
     server.close(resolve);
@@ -202,6 +202,80 @@ test("an unverified Google email is refused", async () => {
   const { call } = await start({ google: fakeGoogle({ googleId: "g1", email: PERSON.email, verified: false }) });
   const cookie = cookieOf(await call("/auth/google"), "ev_google");
   assert.equal((await call("/auth/google/callback?code=c&state=the-state", { cookie })).headers.get("location"), "/login/?error=google");
+});
+
+function fakeMailer() {
+  const sent = [];
+  return { sent, sendConfirmation: async (to, link) => { sent.push({ to, token: new URL(link).hash.replace("#confirm=", "") }); } };
+}
+
+test("with a mailbox, the account works only after the link in the email", async () => {
+  const mailer = fakeMailer();
+  const { call, post, db } = await start({ mailer });
+  const registered = await post("/auth/register", PERSON);
+  assert.equal(registered.status, 202);
+  assert.equal(cookieOf(registered), undefined, "no login yet");
+  assert.equal(mailer.sent[0].to, PERSON.email);
+
+  const early = await post("/auth/login", PERSON);
+  assert.equal(early.status, 403);
+  assert.equal((await early.json()).error.code, "email_not_confirmed");
+  assert.equal(cookieOf(early), undefined);
+  assert.equal(mailer.sent.length, 2, "a new link was sent");
+
+  const { token } = mailer.sent[1];
+  assert.equal((await call("/auth/me", { cookie: `ev_session=${token}` })).status, 401, "the link is not a login");
+  assert.equal((await post("/auth/login", { ...PERSON, password: "not the password", confirm: token })).status, 401);
+  assert.equal(db.userByEmail(PERSON.email).email_verified, 0);
+
+  const confirmed = await post("/auth/login", { ...PERSON, confirm: token });
+  assert.equal(confirmed.status, 200);
+  assert.ok(cookieOf(confirmed));
+  assert.equal((await post("/auth/login", PERSON)).status, 200, "later without the link");
+  assert.equal((await post("/auth/register", PERSON)).status, 409, "a confirmed account cannot be replaced");
+});
+
+test("wrong, expired and foreign links do not confirm an email", async () => {
+  const { post, db } = await start({ mailer: fakeMailer() });
+  await post("/auth/register", PERSON);
+  const { id, token_version: version } = db.userByEmail(PERSON.email);
+  const link = (content, options) => jwt.sign(content, SECRET, { audience: "confirm", ...options });
+  const wrong = [{ a: 1 }, link({ sub: String(id + 1), version }), link({ sub: String(id), version }, { expiresIn: -1 }), link({ sub: String(id), version }, { audience: "session" })];
+  for (const confirm of wrong) assert.notEqual((await post("/auth/login", { ...PERSON, confirm })).status, 200);
+  assert.equal(db.userByEmail(PERSON.email).email_verified, 0);
+});
+
+test("a stranger who registers an address first cannot keep it", async () => {
+  const mailer = fakeMailer();
+  const { post } = await start({ mailer });
+  const stranger = { ...PERSON, password: "password of a stranger" };
+  await post("/auth/register", stranger);
+  assert.equal((await post("/auth/register", PERSON)).status, 202);
+  const [old, current] = mailer.sent;
+  assert.equal((await post("/auth/login", { ...stranger, confirm: current.token })).status, 401);
+  assert.equal((await post("/auth/login", { ...PERSON, confirm: old.token })).status, 403, "the first link is void");
+  assert.equal((await post("/auth/login", { ...PERSON, confirm: current.token })).status, 200);
+});
+
+test("one address gets only a few emails, and a mail failure is reported", async () => {
+  const mailer = fakeMailer();
+  const { post } = await start({ mailer });
+  for (let i = 0; i < LIMITS.mail.capacity; i++) assert.equal((await post("/auth/register", PERSON)).status, 202);
+  assert.equal((await post("/auth/register", PERSON)).status, 429);
+  assert.equal(mailer.sent.length, LIMITS.mail.capacity);
+
+  mailer.sendConfirmation = async () => { throw new Error("mailbox detail"); };
+  const failed = await post("/auth/register", { ...PERSON, email: "other@example.org" });
+  assert.equal(failed.status, 502);
+  assert.doesNotMatch(await failed.text(), /mailbox detail/);
+});
+
+test("Google accounts cannot be replaced by a registration", async () => {
+  const google = fakeGoogle({ googleId: "g1", email: PERSON.email, verified: true, name: "Ada" });
+  const { call, post } = await start({ google, mailer: fakeMailer() });
+  const cookie = cookieOf(await call("/auth/google"), "ev_google");
+  await call("/auth/google/callback?code=c&state=the-state", { cookie });
+  assert.equal((await post("/auth/register", PERSON)).status, 409);
 });
 
 const fakeArcjet = (type, seen = []) => ({
