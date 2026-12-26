@@ -5,7 +5,8 @@ current release stays online and the problem is reported. Every check returns (l
 (blocks publishing) or "warning" (reported only). Thresholds are in the settings block of src/refresh.py.
 
 Checks:
-1. every file the pages and the model need is there and every JSON / GeoJSON file can be read;
+1. every file the pages and the model need (also the future demand workbook) is there, the page uses the demand
+   factors of all districts, and every JSON / GeoJSON file can be read;
 2. the page files have the data version app/app.js expects (otherwise the page refuses them);
 3. no refreshed file lost more than MAX_ROW_DROP of its rows against the current release (a broken download);
 4. the charging stations of the new register lie in Baden-Württemberg;
@@ -41,6 +42,10 @@ TRAINING_FILES = [
     "auslastung_taeglich_bw.parquet", "auslastung_stationen_bw.parquet", "historie_bw.geojson",
     "auslastung_stundenprofil_bw.json", "virtuelle_standorte_bw.parquet",
 ]
+# Added by hand: demand factors per district (src/build_future_factors.py). Without it the optimizer only warns and
+# falls back to a flat growth rate, which changes the recommendations, so a release must have it.
+INPUT_FILES = ["future_demand_now_bw.xlsx"]
+DISTRICTS = 44  # city and rural districts of Baden-Württemberg
 # The trained model and the tables it was trained and validated on (src/analyze.py, src/validate.py)
 MODEL_FILES = [
     "model/model_meta.json", "model/sites.parquet", "model/site_features.parquet", "model/cv_predictions.parquet",
@@ -90,7 +95,7 @@ def app_data_version(app_js: Path) -> int | None:
 
 def check_files(processed: Path) -> list[tuple[str, str]]:
     results = []
-    needed = APP_FILES + LAYER_FILES + TRAINING_FILES + MODEL_FILES
+    needed = APP_FILES + LAYER_FILES + TRAINING_FILES + INPUT_FILES + MODEL_FILES
     missing = [name for name in needed if not (processed / name).is_file()]
     if missing:
         results.append((ERROR, f"missing files: {', '.join(missing)}"))
@@ -118,6 +123,18 @@ def check_app_version(processed: Path, app_js: Path) -> list[tuple[str, str]]:
                 wrong.append(f"{name} (version {version})")
     if wrong:
         return [(ERROR, f"page files with a data version other than {expected} (app/app.js): {', '.join(wrong)}")]
+    return []
+
+
+def check_future_demand(processed: Path) -> list[tuple[str, str]]:
+    """The page must use the demand factors of every district, not the flat growth rate."""
+    path = processed / "app" / "scenarios.json"
+    if not path.is_file():
+        return []
+    factors = json.loads(path.read_text(encoding="utf-8")).get("factors") or {}
+    if len(factors) != DISTRICTS:
+        return [(ERROR, f"app/scenarios.json has future demand factors for {len(factors)} of {DISTRICTS} districts; "
+                        f"check {INPUT_FILES[0]}")]
     return []
 
 

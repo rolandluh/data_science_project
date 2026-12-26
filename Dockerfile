@@ -1,4 +1,4 @@
-# One image for the data pipeline, the scheduled refresh (src/refresh.py) and the error-log endpoint (src/serve.py).
+# One image for the data pipeline, the scheduled refresh (src/refresh.py) and the web interface (src/api.py).
 # The web pages themselves are served by the Caddy container (deploy/Caddyfile). Guide: docs/deployment.md
 FROM python:3.12-slim-bookworm
 

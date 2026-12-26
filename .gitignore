@@ -32,3 +32,6 @@ seed/
 # Login server (its accounts in server/data/ are covered by data/ above)
 node_modules/
 !server/.env.example
+
+# Built from docs/devops_changes.md by docs/make_devops_changes_pdf.py; stays on the computer
+docs/devops_changes.pdf

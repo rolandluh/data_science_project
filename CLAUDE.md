@@ -5,6 +5,7 @@ EV charging station placement for Baden-Württemberg: Python pipeline (data → 
 ## Commands
 
 ```bash
+pip install -r requirements.txt
 python src/run_pipeline.py                              # all steps; a step skips outputs that already exist
 python src/run_pipeline.py --rebuild --from analyze     # recompute from a step (deletes its outputs, asks first; --yes skips)
 python src/analyze.py --quick                           # model smoke test (1 repeat, 2 folds)
@@ -12,6 +13,7 @@ python -m pytest tests                                  # all tests; one file: p
 cd server && npm start                                  # same pages with login, http://localhost:3000 (npm install once)
 cd server && npm run check                              # ESLint and tests of the login server
 python src/serve.py                                     # recommender http://localhost:8000/app/, explorer /explorer/
+docker compose up -d --build                            # Hosted stack (web, auth, scheduler, api, db); refresh every month via src/refresh.py (docs/deployment.md)
 ```
 
 Order: extract → prepare → analyze → evaluate → validate → robustness → predict → optimize → app_data. Hosted stack: `docs/deployment.md`.
@@ -37,9 +39,15 @@ Order: extract → prepare → analyze → evaluate → validate → robustness 
 
 ## Git
 
-- `data/` is git-ignored and shared separately.
-- Never push to main. Work on a branch and open a pull request (required on main, with signed commits).
-- Commit messages do not mention Claude.
+- `data/` is git-ignored; shared separately
+- Branch protections (PR required, signed commits)
+- Never push to main, always create a branch first, and then commit thourgh it and create a pull request
+- Commit messages don't include claude participation
+- The repository is public. Once per computer: `python src/check_secrets.py --install`, then every push is checked for passwords, keys and private data files
+
+## Analysis phase (demand estimation → recommendation → spatial optimization)
+
+Implemented end to end (steps and results: `notes and concepts/implementation_log.md`; open items: `todos.md`). Plan: `docs/analysis_plan.md`. Decision record: `notes and concepts/demand_estimation_v1.md` (reasoning in `Analysis Q&A.md`). Limits: `notes and concepts/demand_limitations_v1.md`. Optimizer (AC/DC rule, sizing, economics, selection): `notes and concepts/optimizer_v1.md` (reasoning for sizing: `sizing_options.md`, `archived/sizing_plan_A.md`; implemented 10 Dec 2026 as Erlang marginal-pair sizing over the lifetime, see `implementation_log.md`), `optimization_ideas.md`, `optimization_limitations_v1.md`. User inputs: `user_input.md`. Inputs: `docs/model_inputs.md`. Literature: `literature/`.
 
 ## Working rules
 

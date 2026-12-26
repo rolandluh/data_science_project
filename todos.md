@@ -16,8 +16,9 @@
 - [x] Arcjet and healthchecks.io keys set and tried on this computer (26 Dec 2026). Arcjet runs in DRY_RUN there.
 - [ ] healthchecks.io: set the check to period 5 minutes, grace time 10 minutes (it is 30 days and 5 days), then see one alert email arrive.
 - [ ] Create the keys for Google and the Gmail app password and try each once for real.
-- [ ] First start in Docker: not tested on a team computer; the pull request check builds and starts it.
-- [ ] Before merging: an existing server needs `git pull && bash deploy/ensure-secrets.sh` once, and a domain (HTTPS) before people create accounts.
+- [ ] First start in Docker: not tested on a team computer; the pull request check starts everything and opens the page.
+- [ ] Decide: the results interface `/api/` (`src/api.py`) is open without login on the hosted site, the pages are not.
+- [ ] Before merging: in `/opt/ev-charging` on an existing server run `echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env` once (otherwise the first update is undone), and a domain (HTTPS) before people create accounts.
 
 ## P1: data before modelling
 

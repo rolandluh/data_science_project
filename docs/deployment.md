@@ -1,7 +1,7 @@
 # Deployment: hosting the app on a server with automatic data refresh
 
 The recommender page (`app/`), the data explorer (`explorer/`) and the concept mock-up (`mockup/`) run on one rented
-Linux server (a virtual private server) in Docker containers. Every two months the server downloads the newest data on
+Linux server (a virtual private server) in Docker containers. Every month the server downloads the newest data on
 its own, scores the candidate sites again with the trained model, checks the result, replaces the data in the
 database and on the website, and deletes the old files. Nobody has to be logged in for this.
 
@@ -11,10 +11,10 @@ Overview as a PDF with diagrams: `docs/deployment_workflow.pdf` (built by `pytho
 
 | Container | Image | What it does |
 |---|---|---|
-| `web` | Caddy (web server) | Serves the pages and the data files of the release that is online; gets a certificate for a secure connection (HTTPS) automatically when a domain is set; passes the pages' error reports to `errorlog` |
-| `scheduler` | this project (`Dockerfile`) | Imports the team's data on the first start, then runs `src/refresh.py` about every two months |
-| `errorlog` | this project | `src/serve.py`: writes the pages' error reports to `logs/error.log` |
-| `db` | Postgres 17 | Holds every data file as a table (`src/load_database.py`); reachable only from the server itself |
+| `web` | Caddy (web server) | Serves the pages and the data files of the release that is online; gets a certificate for a secure connection (HTTPS) automatically when a domain is set; passes `/api/` and the pages' error reports to `api` |
+| `scheduler` | this project (`Dockerfile`) | Imports the team's data on the first start, then runs `src/refresh.py` about every month |
+| `api` | this project | `src/api.py` (Flask, run by Gunicorn): results from the database as JSON under `/api/`, and the pages' error reports to `logs/error.log` |
+| `db` | Postgres 17 | Holds the refreshed data files as tables (`src/load_database.py --website`); reachable only from the server itself |
 
 Data lives in Docker volumes, so code updates never touch it: `ev-data` (releases, static inputs, status),
 `ev-logs`, `pgdata` (database), `caddy-data` (certificates).
@@ -25,7 +25,7 @@ Data lives in Docker volumes, so code updates never touch it: `ev-data` (release
                   web (Caddy, ports 80/443)
         /app/  /explorer/  /mockup/    /data/processed/*.json   /status.json   /log-error
            |                                  |                      |              |
-     code checkout                ev-data volume: current -> releases/<newest>     errorlog (serve.py)
+     code checkout                ev-data volume: current -> releases/<newest>     api (Flask)
                                               ^
                     scheduler (src/refresh.py) writes releases, switches "current", loads db (Postgres)
 ```
@@ -38,10 +38,15 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
 - A new release is built next to the one that is online; visitors never see half-finished files.
 - Only when every check passes is the link switched, in a single step.
 - The database is replaced the same way: the new tables are loaded into a separate schema (`ev_staging`) and swapped
-  in with one transaction (`load_database.py --replace-all`). Readers see the complete old or the complete new data.
+  in with one transaction (`load_database.py --website`). Tables that are not part of a refresh (operators, mock-up,
+  daily occupancy) are left alone. Readers see the complete old or the complete new data.
 - After a successful refresh the downloaded raw files and all but the newest two releases are deleted
   (`KEEP_RELEASES`). The previous release stays for a rollback.
-- If anything fails (download, pipeline step, check, database), the new release is deleted and the current one stays
+- Every download is tried four times and saved only when complete (`src/download.py`). If MobiData BW or OpenStreetMap
+  stays unreachable, the refresh keeps that source's file of the current release and lists it under `kept_files` in
+  `release.json`; the other sources are still refreshed. The release goes online, but the update is reported as a
+  problem (`NOTIFY_URL`, Healthchecks.io, `sources_not_updated` in `/status.json`), so old data is noticed.
+- If anything else fails (pipeline step, check, database), the new release is deleted and the current one stays
   online and untouched. The failure is written to `logs/error.log`, the refresh log and `refresh-status.json`, and
   sent to `NOTIFY_URL` if set. The scheduler tries again the next night.
 - If a refresh is killed from outside (the server runs out of memory, the container restarts, the server
@@ -50,7 +55,7 @@ describing it) under `/data/releases/<date_time>/`. The website always serves `/
 
 ## What is refreshed and what stays fixed
 
-| Data | Refreshed every two months? | Why |
+| Data | Refreshed every month? | Why |
 |---|---|---|
 | Charging register (Bundesnetzagentur) | Yes, when a newer file is published | The newest `Ladesaeulenregister_<date>.csv` is found on the official download page; existing stations lower the predictions of nearby candidates |
 | Supply gap layer | Yes, with the register | Uses the register |
@@ -69,14 +74,17 @@ sites. Instead the refresh keeps the validated model and its training table byte
 of every file) and scores the new candidates and cells with it. The model is changed on purpose only:
 
 - **New occupancy history from the team:** build the training data on the computer with the history, then import the
-  data folder (below). If the folder has no model, it is trained during the import.
+  data folder (below). A folder without the complete model is refused, because an unfinished upload looks the same;
+  `import <folder> --retrain` trains a new model on purpose.
 - **Retrain on the server:** `python src/refresh.py run --retrain`, or `RETRAIN_MODEL=true` in `.env` for every refresh.
   The new model is published only if its spatial cross-validation rank correlation (Spearman) for AC and DC is at most
   `RETRAIN_MAX_SPEARMAN_DROP` (0.05) below the current model's; otherwise the current model stays online.
 
 ## Checks before a release goes online (`src/release_checks.py`)
 
-1. Every file the pages and the model need exists, and every JSON / GeoJSON file can be read.
+1. Every file the pages and the model need exists (also `future_demand_now_bw.xlsx`), every JSON / GeoJSON file can be
+   read, and the page has future demand factors for all 44 districts. Without them the optimizer would only warn and
+   use a flat growth rate.
 2. The page files have the data version `app/app.js` expects.
 3. No refreshed file lost more than 20 % of its rows against the current release (`MAX_ROW_DROP`), which catches a
    broken or partial download.
@@ -106,9 +114,9 @@ BRANCH=main bash setup.sh          # BRANCH=feature/deployment until the pull re
 If the repository is private, clone it with a read-only deploy key first (GitHub: repository -> Settings -> Deploy keys)
 and set `REPO_URL=git@github.com:rolandluh/data_science_project.git`.
 
-**3. Copy the team's data folder** to the server. It must contain the training data and, ideally, the trained model:
+**3. Copy the team's data folder** to the server. It must contain the training data and the trained model:
 `data/processed/` with `auslastung_taeglich_bw.parquet`, `auslastung_stationen_bw.parquet`, `historie_bw.geojson`,
-`auslastung_stundenprofil_bw.json`, `virtuelle_standorte_bw.parquet` and `model/`, plus `data/raw/` with the files
+`auslastung_stundenprofil_bw.json`, `virtuelle_standorte_bw.parquet`, `future_demand_now_bw.xlsx` and `model/`, plus `data/raw/` with the files
 added by hand (KBA grid, income, traffic counts, street parking). Leave out the weekly history:
 
 ```bash
@@ -116,9 +124,10 @@ added by hand (KBA grid, income, traffic counts, street parking). Leave out the 
 rsync -av --exclude historie --exclude historie_parquet data/ root@<server>:/opt/ev-charging/seed/data/
 ```
 
-The scheduler sees the folder within 15 minutes and imports it (or start it at once:
-`docker compose exec scheduler python src/refresh.py import /seed`). Missing layers are built, a missing model is
-trained, everything is checked, loaded into the database and put online.
+The scheduler imports the folder when no file has changed between two checks (15 to 30 minutes after the upload), or
+start it when the upload is finished: `docker compose exec scheduler python src/refresh.py import /seed`. Missing layers
+are built, everything is checked, loaded into the database and put online. Afterwards the scheduler computes the
+results once with the code on the server (see "Code updates"); the site stays online during that time.
 
 **4. Open the site:** `http://<server IP>/`. For a domain, point its DNS A record at the server, set
 `SITE_ADDRESS=ev.example.de` in `/opt/ev-charging/.env` and run `docker compose up -d`; Caddy gets the certificate.
@@ -130,12 +139,17 @@ docker compose ps                                              # containers and 
 docker compose exec scheduler python src/refresh.py status     # releases, last result, next refresh
 docker compose exec scheduler python src/refresh.py run        # refresh now instead of waiting
 docker compose exec scheduler python src/refresh.py run --retrain
+docker compose exec scheduler python src/refresh.py rebuild    # same data, results computed again with the current code
 docker compose exec scheduler python src/refresh.py rollback   # previous release back online (files and database)
+docker compose exec scheduler python src/refresh.py resume     # automatic updates on again after a rollback
 docker compose exec scheduler python src/refresh.py load-db    # copy the online release into the database again
 docker compose logs -f scheduler                               # what the refresh is doing
 docker compose exec scheduler ls logs                          # error.log and refresh-<release>.log
 curl http://localhost/status.json                              # public status: release, data dates, next refresh
 ```
+
+After a **rollback** automatic updates pause, otherwise the next night would bring the same problem back. `status` and
+`/status.json` show the pause. `resume`, or a successful `run`, `rebuild` or `import`, ends it.
 
 **Database access** (from your computer, through SSH; the database port is never public):
 
@@ -147,6 +161,29 @@ ssh -L 5432:localhost:5432 root@<server>
 To load the refreshed data into the team's Neon database instead, set `DATABASE_URL` in `.env` to its connection
 string and run `docker compose up -d`.
 
+## Web interface (`src/api.py`)
+
+Read-only results from the database as JSON. The map does not need it: it reads the release files, so it keeps working
+when the database is down.
+
+| Address | Answer |
+|---|---|
+| `/api/health` | Is the service up? With `?database=1` it also asks the database (not used for the regular check: it would keep a free Neon database awake and use up its monthly hours) |
+| `/api/release` | Data release in the database, rows per table |
+| `/api/districts` | The 44 districts with their number of candidate sites |
+| `/api/candidates?district=08416&type=DC&min_occupancy=0.1&limit=100&offset=0` | Candidate sites, highest predicted occupancy first; every filter is optional |
+| `/api/candidates/<id>` | One candidate site |
+| `/api/stations?bbox=west,south,east,north&min_kw=50` | Existing charging stations |
+
+At most 1,000 rows per answer. Answers are kept in memory for five minutes, because the free Neon database sleeps when
+unused and is far away (United States). Run it on a computer with `python src/api.py` (packages:
+`deploy/requirements-server.txt`; the connection string comes from `DATABASE_URL` or `.env.local`).
+
+The database does not grow with every update: the new tables replace the old ones. Only while an update runs do both
+exist. An update that fails or would exceed `MAX_DATABASE_MB` removes its unfinished copy.
+
+Update the database by hand (what the refresh does): `python src/load_database.py --website --release <name>`.
+
 ## Code updates
 
 `deploy/update.sh` pulls the newest code and rebuilds the containers; the data volumes stay. The GitHub workflow
@@ -154,6 +191,16 @@ string and run `docker compose up -d`.
 `main` calls `update.sh` on the server over SSH, once these repository secrets exist: `DEPLOY_HOST`, `DEPLOY_USER`,
 `DEPLOY_SSH_KEY` (private key of a key pair whose public key is on the server) and `DEPLOY_KNOWN_HOSTS`
 (output of `ssh-keyscan <server>`). Without them the deploy job does nothing.
+
+After the restart `deploy/check-site.sh` checks that every container runs and that the page and its data open. If not,
+`update.sh` starts the previous code and image again and fails, so the workflow on GitHub turns red.
+
+**New code, same data:** every release stores a fingerprint of the code that computes the results (`params.py`,
+`features.py`, `prepare.py`, `predict.py`, `optimize.py`, `app_data.py`). After an update that changes one of them, for
+example new costs in `params.py`, the scheduler rebuilds the release that is online, without downloads and with the same
+trained model. If the rebuild fails, the current results stay online, the failure is reported, and it is tried again with
+the next code change. When `DATA_VERSION` in `app/app.js` changes, the page shows a message instead of the map until the
+rebuild is finished.
 
 ## Settings (`.env`, template `deploy/.env.example`)
 
@@ -167,7 +214,8 @@ string and run `docker compose up -d`.
 | `POSTGRES_PASSWORD` | random | Password of the database container |
 | `DATABASE_URL` | the database container | Other Postgres database to load (for example Neon) |
 | `LOAD_DATABASE` | `true` | `false` = no database load |
-| `REFRESH_INTERVAL_DAYS` | `61` | Age of the release after which it is refreshed |
+| `MAX_DATABASE_MB` | `900` | A database load stops above this size and the old data stays (the free Neon plan ends at 1 GB); `0` = no limit |
+| `REFRESH_INTERVAL_DAYS` | `30` | Age of the release after which it is refreshed |
 | `REFRESH_HOUR` | `3` | Local hour at which a due refresh starts |
 | `KEEP_RELEASES` | `2` | Releases kept on disk |
 | `RETRAIN_MODEL` | `false` | Retrain at every refresh (gated) |
@@ -175,6 +223,7 @@ string and run `docker compose up -d`.
 | `RETRAIN_MAX_SPEARMAN_DROP` | `0.05` | Largest allowed drop of the rank correlation after a retraining |
 | `MIN_FREE_GB` | `5` | A refresh does not start with less free disk space |
 | `NOTIFY_URL` | empty | Webhook told about every refresh result |
+| `HEALTHCHECK_URL` | empty | Secret address of a check at Healthchecks.io: email when an update fails or does not arrive in time (test: `python src/refresh.py test-signal`) |
 
 ## Limits
 
