@@ -15,11 +15,11 @@ import params as P
 COLUMNS = F.feature_columns()
 
 
-def spatial_blocks(sites):
-    """2 km grid square of each site; AC and DC parts of one location share the square (and so the fold)."""
+def spatial_blocks(sites, size=P.BLOCK_M):
+    """Grid square (default 2 km) of each site; AC and DC parts of one location share the square (and so the fold)."""
     centre = sites.groupby("cluster")[["x", "y"]].transform("mean")
-    bx = np.floor(centre["x"] / P.BLOCK_M).astype(int).astype(str)
-    by = np.floor(centre["y"] / P.BLOCK_M).astype(int).astype(str)
+    bx = np.floor(centre["x"] / size).astype(int).astype(str)
+    by = np.floor(centre["y"] / size).astype(int).astype(str)
     return (bx + "_" + by).to_numpy()
 
 

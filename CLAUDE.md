@@ -12,7 +12,7 @@ python -m pytest tests                                  # all tests; one file: p
 python src/serve.py                                     # recommender http://localhost:8000/app/, explorer /explorer/
 ```
 
-Order: extract → prepare → analyze → evaluate → validate → predict → optimize → app_data. Hosted stack: `docs/deployment.md`.
+Order: extract → prepare → analyze → evaluate → validate → robustness → predict → optimize → app_data. Hosted stack: `docs/deployment.md`.
 
 ## Where to look
 

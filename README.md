@@ -29,6 +29,7 @@ src/
   analyze.py          Demand model: spatial block cross-validation, new-site test, final models
   evaluate.py         Baselines (random, supply gap, k-nearest neighbours), metrics, backtest of the pick rule
   validate.py         Diagnostics, the low-confidence distance, Erlang calibration
+  robustness.py       Error pattern on the map, block size, feed coverage per Kreis, parking features
   predict.py          Predictions for all candidates and cells
   optimize.py         Erlang sizing and optimizer (mirror of the page), sensitivity check
   app_data.py         Browser files for the page

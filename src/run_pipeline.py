@@ -40,6 +40,8 @@ STEPS = [
       M / "model_meta.json", M / "model_*.joblib", M / "rf_*.joblib"]),  # every model file, also of older variants
     ("evaluate", "evaluate.py", "baselines, metrics and backtest of the pick rule -> docs/results/metrics.md, backtest.md", []),
     ("validate", "validate.py", "diagnostics, low-confidence distance, Erlang calibration -> docs/results/validation.md (~4 min)", []),
+    ("robustness", "robustness.py", "error pattern, block size, feed coverage, parking features -> docs/results/robustness.md",
+     [M / "robustness_cv.parquet"]),
     ("predict", "predict.py", "predictions for all candidates and cells",
      [M / "candidate_predictions.parquet", M / "cell_predictions.parquet"]),
     ("optimize", "optimize.py", "Erlang sizing and sensitivity of the picks -> docs/results/economic_sensitivity.md", []),

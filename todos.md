@@ -21,7 +21,7 @@
 
 - [x] Match feed stations to register rows within 50 m. The opening date is the earliest date at the site; flag batch-registered and company or dealer sites.
 - [x] Merge stations into 50 m sites; split mixed sites into AC and DC parts.
-- [ ] Parking-feature check: the share of training sites that match a combined-parking spot within 50 m. If the share is low, drop the parking features or derive them the same way for sites and candidates.
+- [ ] Parking-feature check: the share of training sites that match a combined-parking spot within 50 m. If the share is low, drop the parking features or derive them the same way for sites and candidates. (Checked 26 Dec 2026, `docs/results/robustness.md`: 62 % of AC and 65 % of DC sites match; the model is equally good without the features. Open: decide whether to drop them, needs a retrain.)
 - [x] Site target table: mean occupancy, saturation share, valid days, station age.
 - [x] Operator groups (6, by the data rule in §4).
 - [x] One feature function for sites, candidates and 500 m cells, with a unit test for train / score consistency.
@@ -34,10 +34,10 @@
 - [x] Metrics per AC and DC: Spearman, top-20% AUC, lift@k, decile plot. (By operator group and size class: not in the report.)
 - [x] Combined new-site test, scored once.
 - [x] Error-vs-distance plot, which sets the "Low confidence" threshold. (Threshold done: 10 km since 23 Dec 2026, was 3 km; operator-type flag not done.) Also flag candidates near operator types absent from the feed.
-- [ ] Feed-vs-register diagnostic as an automated report: redo with full-year coordinates (weekly parquet files), per Kreis; check rural coverage and what the ≥ 14-day filter drops.
-- [ ] Sensitivity checks: block size. (Growth off / 10 % per year: done in `docs/results/economic_sensitivity.md`; target levels removed with the Erlang sizing.)
+- [x] Feed-vs-register diagnostic as an automated report: redo with full-year coordinates (weekly parquet files), per Kreis; check rural coverage and what the ≥ 14-day filter drops. → `docs/results/robustness.md` §3 and `coverage_kreise.csv` (26 Dec 2026).
+- [x] Sensitivity checks: block size. (Growth off / 10 % per year: done in `docs/results/economic_sensitivity.md`; target levels removed with the Erlang sizing.) (Block size: `docs/results/robustness.md` §2, 26 Dec 2026.)
 - [ ] Settle the open items in §10: ramp-up filter, batch sites, 923 unmatched stations. Tie-breaker thresholds: opt. §10. (√days weights: decided yes, 9 Dec 2026.)
-- [ ] Moran's I on the residuals (§11).
+- [x] Moran's I on the residuals (§11). → `docs/results/robustness.md` §1 (26 Dec 2026). Open: DC errors within 1 km are alike (0.30).
 - [x] Decide where the optimizer runs → browser (`app/js/optimizer.js`), mirrored in `src/optimize.py`. (browser or `serve.py`) before app work starts.
 
 ## P2: hand-off, optimizer, map
@@ -48,7 +48,7 @@
 - [x] Precompute predictions for parking candidates (~117k) and 500 m cells (~49k) into `data/processed/`.
 - [x] Profit per candidate (opt. §5) and greedy optimizer by profit ÷ investment (deliberately simple): area filter, separate AC and DC € budgets, spacing rule (opt. §6). Plus minimum distance to existing stations (9 Dec 2026).
 - [x] Optimizer unit tests, built alongside: (`tests/test_optimize.py`; empty area not tested.) budget never exceeded, spacing respected, AC and DC kept apart, empty area handled. (Inversion returns served = predicted: tested, 10 Dec 2026.)
-- [ ] Optimizer validation (opt. §8): sensitivity of the spacing between picks open. (Backtest of the picks: `docs/results/backtest.md`; sizing check: Erlang calibration; done 10 Dec 2026.) (Where picks land, economic sensitivity and the existing-station rule off / on: done in `docs/results/economic_sensitivity.md`.)
+- [x] Optimizer validation (opt. §8): sensitivity of the spacing between picks done in `docs/results/economic_sensitivity.md` (26 Dec 2026). (Backtest of the picks: `docs/results/backtest.md`; sizing check: Erlang calibration; done 10 Dec 2026.) (Where picks land, economic sensitivity and the existing-station rule off / on: done in `docs/results/economic_sensitivity.md`.)
 - [x] Value assumptions for the energy and returns display: delivered kW per class, price and energy cost per kWh, lifetime, discount rate.
 - [x] Map: recommendation layer with budget and cost controls, cell heatmap, overused-stations layer. → `app/`.
 - [ ] Usability check with non-technical users.
