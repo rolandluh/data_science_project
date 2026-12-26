@@ -28,3 +28,7 @@ CLAUDE.local.md
 .env.*
 !deploy/.env.example
 seed/
+
+# Login server (its accounts in server/data/ are covered by data/ above)
+node_modules/
+!server/.env.example

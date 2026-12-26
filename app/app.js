@@ -5,10 +5,13 @@
 import "./js/errorlog.js";
 import { byId, escapeHtml, num, classIndex, storage } from "./js/util.js";
 import { loadJSON, toast } from "./js/status.js";
+import { initAccount } from "./js/account.js";
 import { initTour } from "./js/tour.js";
 import { downloadValuation } from "./js/dcf.js";
 import { openValuation } from "./js/valuation.js";
 import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM, servedPerYear } from "./js/optimizer.js";
+
+initAccount(); // greeting and log-out button, without waiting for the data
 
 const DATA = "../data/processed/app/";
 const LOAD_ID = Date.now();

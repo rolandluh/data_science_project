@@ -9,6 +9,13 @@
 - [ ] Commit the analysis docs on `docs/analysis-plan` and open a PR.
 - [x] Decide how to scale predictions to future demand → StandortTOOL district factors (v1 §9); hidden in the page until `data/raw/standorttool_kreise.csv` is filled by hand. (discussion pending; limitation H4).
 
+## P1: login server (`server/`, 26 Dec 2026, branch `feature/auth`)
+
+- [x] Accounts, guest login, Google login, rate limits, Arcjet, error handling, monitoring, ESLint, tests. Guides: `docs/security/`.
+- [ ] Create the keys (Google, Arcjet, healthchecks.io) and try each service once for real.
+- [ ] First start in Docker: not tested on a team computer; the pull request check builds and starts it.
+- [ ] Before merging: an existing server needs `git pull && bash deploy/ensure-secrets.sh` once, and a domain (HTTPS) before people create accounts.
+
 ## P1: data before modelling
 
 - [x] Rerun `save_demand_gap_grid()`: `Wohnungen_nach_Gebaeudetyp_Groesse.zip` and `nachfrage_luecke_500m_bw.json` are missing on this machine (the supply-gap baseline needs them).

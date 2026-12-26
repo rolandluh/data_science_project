@@ -50,6 +50,7 @@ if [ ! -f .env ]; then
   chmod 600 .env
   echo "   wrote .env (random database password); set SITE_ADDRESS there if you have a domain"
 fi
+bash deploy/ensure-secrets.sh
 mkdir -p seed
 
 echo "== 5/5 Start"

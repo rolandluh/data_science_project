@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 git fetch --quiet origin
 git pull --ff-only
+bash deploy/ensure-secrets.sh
 docker compose up -d --build --remove-orphans
 docker image prune -f >/dev/null
 docker compose ps

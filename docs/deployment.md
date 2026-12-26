@@ -160,6 +160,10 @@ string and run `docker compose up -d`.
 | Setting | Default | Meaning |
 |---|---|---|
 | `SITE_ADDRESS` | empty (HTTP on the IP) | Domain for automatic HTTPS |
+| `JWT_SECRET` | random | Signs the login sessions; a new value logs everybody out |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | empty (button hidden) | "Continue with Google", see `docs/security/setup.md` |
+| `ARCJET_KEY`, `ARCJET_MODE` | empty, `LIVE` | Bot protection, see `docs/security/bot-protection.md` |
+| `HEALTHCHECK_PING_URL` | empty (off) | Monitoring by healthchecks.io |
 | `POSTGRES_PASSWORD` | random | Password of the database container |
 | `DATABASE_URL` | the database container | Other Postgres database to load (for example Neon) |
 | `LOAD_DATABASE` | `true` | `false` = no database load |
@@ -180,6 +184,9 @@ string and run `docker compose up -d`.
   the team imports newer ones.
 - One server, no second copy: if the server is lost, set up a new one and import the data folder again (the team's
   data folder is the backup; releases and database are rebuilt from it).
-- The page is public to anyone who knows the address. Restricting access (password) would need a small addition in
-  `deploy/Caddyfile` (`basic_auth`).
+- The pages need a login (`server/`), but anyone may create an account or continue as a guest. The login slows down
+  bots and greets people; it does not keep the content secret.
+- Without a domain in `SITE_ADDRESS` the site runs on plain HTTP and passwords travel unencrypted. Set a domain before
+  people create accounts.
+- The accounts live in the Docker volume `accounts` and are not backed up; `docs/security/setup.md` has the command.
 - The JavaScript agreement test of the optimizer is skipped in the image (no Node.js); it still runs on team computers.

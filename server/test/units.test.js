@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { loadConfig } from "../src/config.js";
+import { createGoogle } from "../src/google.js";
+import { visitorKey } from "../src/middleware/rateLimit.middleware.js";
+import { reportHealth } from "../src/monitor.js";
+import { TokenBucket } from "../src/tokenBucket.js";
+import { safeNext } from "../src/validate.js";
+
+test("token bucket: burst, refill per interval, never above the capacity", () => {
+  let now = 0;
+  const bucket = new TokenBucket({ capacity: 3, refillRate: 2, interval: 60 }, () => now);
+  const take = () => bucket.take("a").allowed;
+  assert.deepEqual([take(), take(), take(), take()], [true, true, true, false]);
+  now = 59_000;
+  assert.deepEqual(bucket.take("a"), { allowed: false, remaining: 0, retryAfter: 1 });
+  now = 60_000;
+  assert.deepEqual([take(), take(), take()], [true, true, false]);
+  now = 3_600_000;
+  assert.deepEqual([take(), take(), take(), take()], [true, true, true, false]);
+  assert.equal(bucket.take("b").allowed, true, "visitors do not share a bucket");
+});
+
+test("one visitor is one IPv4 address or one IPv6 /64 network", () => {
+  assert.equal(visitorKey("::ffff:10.0.0.1"), "10.0.0.1");
+  assert.equal(visitorKey("2001:db8:1:2::1"), visitorKey("2001:db8:1:2:ffff:1:2:3"));
+  assert.equal(visitorKey("2001:0db8::1"), visitorKey("2001:db8:0:0:5::"));
+  assert.notEqual(visitorKey("2001:db8:1:2::1"), visitorKey("2001:db8:1:3::1"));
+});
+
+test("after the login only pages of this website are opened", () => {
+  for (const bad of ["https://evil.example/app/", "//evil.example/app/", "/\\evil.example/app/", "/app/..//evil.example", "javascript:alert(1)", undefined, ["/app/"], "http://["]) {
+    assert.equal(safeNext(bad), "/app/?welcome=1", String(bad));
+  }
+  assert.equal(safeNext("/explorer/?a=1"), "/explorer/?a=1");
+  assert.equal(safeNext("/app/?a=1"), "/app/?a=1&welcome=1");
+});
+
+test("settings are checked at the start", () => {
+  assert.throws(() => loadConfig({ NODE_ENV: "production" }), /JWT_SECRET/);
+  assert.throws(() => loadConfig({ JWT_SECRET: "short" }), /JWT_SECRET/);
+  assert.throws(() => loadConfig({ GOOGLE_CLIENT_ID: "id" }), /GOOGLE_CLIENT_SECRET/);
+  assert.throws(() => loadConfig({ ARCJET_MODE: "ON" }), /ARCJET_MODE/);
+  assert.equal(loadConfig({ BASE_URL: "https://ev.example.org" }).secureCookies, true);
+  assert.equal(loadConfig({}).arcjet, null);
+});
+
+test("the address of the Google login has state and the code challenge", () => {
+  const { url, state, verifier } = createGoogle({ clientId: "id", clientSecret: "s" }, "http://localhost:3000").start();
+  const query = new URL(url).searchParams;
+  assert.equal(new URL(url).host, "accounts.google.com");
+  assert.equal(query.get("state"), state);
+  assert.equal(query.get("redirect_uri"), "http://localhost:3000/auth/google/callback");
+  assert.equal(query.get("code_challenge_method"), "S256");
+  assert.ok(!url.includes(verifier));
+});
+
+test("monitoring reports success and failure, and survives an outage", async () => {
+  const calls = [];
+  const send = async (url) => { calls.push(url); return { ok: true }; };
+  await reportHealth("https://hc.example/id", true, send);
+  await reportHealth("https://hc.example/id", false, send);
+  assert.deepEqual(calls, ["https://hc.example/id", "https://hc.example/id/fail"]);
+  await reportHealth("https://hc.example/id", true, async () => { throw new Error("offline"); });
+});

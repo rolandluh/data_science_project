@@ -30,9 +30,35 @@ services:
       - ev-data:/srv/ev-data:ro
       - caddy-data:/data # certificates
       - caddy-config:/config
-    depends_on: [errorlog]
+    depends_on: [errorlog, auth]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+
+  # Login, accounts, rate limits and bot protection (server/). Caddy asks it before it sends a page or data file.
+  auth:
+    build: ./server
+    image: ev-charging-auth:latest
+    restart: unless-stopped
+    environment:
+      BASE_URL: ${SITE_ADDRESS:+https://${SITE_ADDRESS}}
+      DB_PATH: /accounts/accounts.db
+      TRUST_PROXY: uniquelocal # Caddy, in the private Docker network
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env (openssl rand -hex 32)}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      ARCJET_KEY: ${ARCJET_KEY:-}
+      ARCJET_MODE: ${ARCJET_MODE:-LIVE}
+      HEALTHCHECK_PING_URL: ${HEALTHCHECK_PING_URL:-}
+    volumes:
+      - accounts:/accounts
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -90,6 +116,7 @@ services:
 volumes:
   ev-data: # releases, static inputs, refresh status
   ev-logs: # error.log and one refresh log per run
+  accounts: # user accounts of the login (SQLite)
   pgdata:
   caddy-data:
   caddy-config:

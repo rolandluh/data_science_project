@@ -9,6 +9,8 @@ python src/run_pipeline.py                              # all steps; a step skip
 python src/run_pipeline.py --rebuild --from analyze     # recompute from a step (deletes its outputs, asks first; --yes skips)
 python src/analyze.py --quick                           # model smoke test (1 repeat, 2 folds)
 python -m pytest tests                                  # all tests; one file: python -m pytest tests/test_features.py
+cd server && npm start                                  # same pages with login, http://localhost:3000 (npm install once)
+cd server && npm run check                              # ESLint and tests of the login server
 python src/serve.py                                     # recommender http://localhost:8000/app/, explorer /explorer/
 ```
 
@@ -19,6 +21,7 @@ Order: extract → prepare → analyze → evaluate → validate → robustness 
 - `docs/pipeline.md`: every output file, its function and source, and the history data notes. Read it before changing a pipeline step.
 - `src/params.py`: every tunable value, with its source and rerun command. Put new tunables there.
 - `notes and concepts/`: decision records. Model: `demand_estimation_v1.md`, changes in `demand_estimation_v2.md`, limits in `demand_limitations_v1.md`. Optimizer: `optimizer_v1.md`. Built so far: `implementation_log.md`. Edit this folder only with the user's approval.
+- `docs/security/`: login server (`server/`), rate limits and bot rules. The numbers are in `server/src/limits.js`; change both together.
 - `todos.md`: open items. `docs/results/`: generated reports, never edited by hand.
 
 ## Easy to get wrong
