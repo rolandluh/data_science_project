@@ -63,6 +63,12 @@ cd server
 npm run accounts
 ```
 
+The column `login` says whether the person uses Google or a password.
+
+Where login requests come from is not saved in the database. The server prints one line for each (`login_request`) in the
+window of `npm start`, on the hosted server in `docker compose logs auth`: action, result, network and browser. The
+internet address is shortened (`203.0.113.x`). With a key, the Arcjet dashboard shows the requests as a web page.
+
 On the hosted server: `docker compose exec auth node src/accounts.js`. The list contains email addresses, keep it private.
 
 Backup on the hosted server, in `/opt/ev-charging`:

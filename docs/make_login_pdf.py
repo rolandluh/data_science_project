@@ -29,7 +29,7 @@ story = [
     section("What is new and why", table([
         ["New", "Why"],
         ["Create account, log in, log out, guest", "People get their own account; guests can look without one"],
-        ["Greeting after the login", "The first thing people see: \"Hello Ada, how are you doing? Welcome!\""],
+        ["Welcome card after the login", "The first thing people see: \"Good morning, Ada! How are you doing? Welcome!\", with a button that starts the guide"],
         ["bcryptjs", "Passwords are saved only as a hash (a scrambled form that cannot be turned back)"],
         ["jsonwebtoken", "A signed login ticket, valid for 8 hours, in a cookie that scripts cannot read"],
         ["Email confirmation", "A link in an email proves that the address belongs to the person (needs a mailbox)"],
@@ -41,6 +41,15 @@ story = [
         ["ESLint, tests, pull request checks", "Find mistakes before the site is updated"],
         ["Docker and Caddy settings", "The hosted site uses the same login"],
     ], share(35, 65))),
+    section("Where to see the server health and the accounts", table([
+        ["What", "Where"],
+        ["Health on this computer", "http://localhost:3000/health while the server runs. \"ok\" = server and database work; \"database error\" = the database fails; no answer = the server is off"],
+        ["Health of the hosted site", "https://&lt;your domain&gt;/health, or docker compose ps on the server"],
+        ["Email when the server stops", "healthchecks.io, after its free ping address is in HEALTHCHECK_PING_URL (not set up yet)"],
+        ["Errors", "The window in which npm start runs; hosted: docker compose logs auth"],
+        ["Accounts, who used Google", "npm run accounts in the folder server: name, email, Google or password (never shows passwords)"],
+        ["Where requests come from", "Lines with login_request in the window of npm start: action, result, shortened internet address, browser. Not saved in the database"],
+    ], share(27, 73))),
     section("Token bucket numbers", table([
         ["Used for", "At once (capacity)", "New tries (refill rate)", "Every (refill interval)"],
         ["Log in and create account", "10", "5", "60 seconds"],
@@ -58,7 +67,7 @@ story = [
         ["User database code", "Yes", "server/src/db.js"],
         ["Input checks", "Yes", "server/src/validate.js"],
     ], share(20, 11, 69))),
-    section("Tests: what is inside", p("28 tests, all passed. They run 93.2 % of the lines of the server code."), table([
+    section("Tests: what is inside", p("30 tests, all passed. They run 93.5 % of the lines of the server code."), table([
         ["Test", "Inside?", "What it checks"],
         ["User", "Yes", "Create account, bad input, email already used"],
         ["Login", "Yes", "Log in, log out, wrong password, guest, email link, expired and faked tickets"],

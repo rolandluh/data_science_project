@@ -10,6 +10,7 @@ import { openDatabase } from "../src/db.js";
 import { createGoogle } from "../src/google.js";
 import { confirmationMail } from "../src/mail.js";
 import { visitorKey } from "../src/middleware/rateLimit.middleware.js";
+import { browserName, networkOf } from "../src/middleware/requestLog.middleware.js";
 import { reportHealth } from "../src/monitor.js";
 import { TokenBucket } from "../src/tokenBucket.js";
 import { safeNext } from "../src/validate.js";
@@ -33,6 +34,17 @@ test("one visitor is one IPv4 address or one IPv6 /64 network", () => {
   assert.equal(visitorKey("2001:db8:1:2::1"), visitorKey("2001:db8:1:2:ffff:1:2:3"));
   assert.equal(visitorKey("2001:0db8::1"), visitorKey("2001:db8:0:0:5::"));
   assert.notEqual(visitorKey("2001:db8:1:2::1"), visitorKey("2001:db8:1:3::1"));
+});
+
+test("the request log shortens addresses and names browsers", () => {
+  assert.equal(networkOf("::ffff:203.0.113.77"), "203.0.113.x");
+  assert.equal(networkOf("2001:db8:1:2::5"), "2001:db8:1::/48");
+  assert.equal(networkOf("::1"), "this computer");
+  assert.equal(browserName("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Mobile Safari/604.1"), "Safari, iPhone");
+  assert.equal(browserName("Mozilla/5.0 (Linux; Android 15) Chrome/140.0 Mobile Safari/537.36"), "Chrome, Android");
+  assert.equal(browserName("Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36 Edg/140.0"), "Edge, Windows");
+  assert.equal(browserName("HTTPie/3.2.4"), "HTTPie/3.2.4");
+  assert.equal(browserName(undefined), "unknown");
 });
 
 test("after the login only pages of this website are opened", () => {

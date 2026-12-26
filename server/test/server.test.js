@@ -270,6 +270,24 @@ test("one address gets only a few emails, and a mail failure is reported", async
   assert.doesNotMatch(await failed.text(), /mailbox detail/);
 });
 
+test("the server log shows how and from where people log in, without email or full address", async (t) => {
+  const { call, post } = await start({ google: fakeGoogle({ googleId: "g1", email: PERSON.email, verified: true, name: "Ada" }) });
+  const lines = [];
+  t.mock.method(console, "log", (line) => lines.push(line));
+  await post("/auth/guest", {}, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/140.0 Safari/537.36" } });
+  await post("/auth/login", PERSON);
+  const cookie = cookieOf(await call("/auth/google"), "ev_google");
+  await call("/auth/google/callback?code=c&state=the-state", { cookie });
+  await call("/auth/google/callback?error=access_denied");
+  await call("/auth/me");
+  const seen = lines.map((line) => JSON.parse(line)).filter((entry) => entry.event === "login_request");
+  assert.deepEqual(seen.map(({ action, ok, from }) => [action, ok, from]), [
+    ["guest", true, "127.0.0.x"], ["login", false, "127.0.0.x"], ["google", true, "127.0.0.x"], ["google", false, "127.0.0.x"],
+  ]);
+  assert.equal(seen[0].browser, "Chrome, Windows");
+  assert.ok(!lines.join().includes(PERSON.email));
+});
+
 test("Google accounts cannot be replaced by a registration", async () => {
   const google = fakeGoogle({ googleId: "g1", email: PERSON.email, verified: true, name: "Ada" });
   const { call, post } = await start({ google, mailer: fakeMailer() });

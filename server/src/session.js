@@ -31,6 +31,7 @@ export function cookieOptions(config, path = "/") {
 }
 
 export function startSession(res, config, user) {
+  res.locals.userId = user?.id; // for the request log
   const payload = user ? { sub: String(user.id), version: user.token_version } : { guest: true };
   res.cookie(COOKIE, sign(payload, config, "session", HOURS * 3600), { ...cookieOptions(config), maxAge: HOURS * 3600 * 1000 });
 }

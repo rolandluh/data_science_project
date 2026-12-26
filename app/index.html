@@ -223,6 +223,17 @@
       <div id="status" class="status-chip" role="status" aria-live="polite" hidden>
         <span class="spinner" aria-hidden="true"></span><span id="status-text"></span>
       </div>
+      <dialog id="welcome" class="welcome" aria-labelledby="welcome-title" aria-describedby="welcome-text">
+        <form method="dialog">
+          <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg></span>
+          <h2 id="welcome-title"></h2>
+          <p id="welcome-text">How are you doing? Welcome! Here you find good places for new charging stations in Baden-Württemberg.</p>
+          <div class="welcome-actions">
+            <button class="welcome-main" value="start" autofocus>Start exploring</button>
+            <button class="btn-ghost" value="guide">Show me around</button>
+          </div>
+        </form>
+      </dialog>
       <div id="toasts" class="toasts" aria-live="assertive"></div>
     </main>
 

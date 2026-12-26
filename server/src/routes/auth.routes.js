@@ -6,6 +6,7 @@ import { LIMITS } from "../limits.js";
 import { log } from "../log.js";
 import { requireLogin, sameSiteOnly } from "../middleware/auth.middleware.js";
 import { rateLimit } from "../middleware/rateLimit.middleware.js";
+import { requestLog } from "../middleware/requestLog.middleware.js";
 import { cookieOptions, endSession, readCookie, sign, startSession, verify } from "../session.js";
 import { TokenBucket } from "../tokenBucket.js";
 import { loginInput, registerInput, safeNext } from "../validate.js";
@@ -54,7 +55,7 @@ export function authRoutes({ config, db, google, mailer, protect }) {
   router.use((req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();
-  }, sameSiteOnly);
+  }, requestLog, sameSiteOnly);
 
   // Asked for every file or page, so without rate limit and Arcjet
   router.get("/check", login, (req, res) => res.sendStatus(204));
