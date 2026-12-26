@@ -19,6 +19,7 @@ data/
     model/            Site table, features, trained models, predictions
     app/              Browser files the recommender page reads
 docs/                 Data source notes, analysis plan
+  security/           Bot protection and its numbers, setup of the login server, HTTPie commands
   results/            Generated reports: metrics, diagnostics, economic sensitivity (with plots)
 notes and concepts/   Decision records (demand_estimation_v1.md, _v2.md), implementation log
 src/
@@ -29,10 +30,12 @@ src/
   analyze.py          Demand model: spatial block cross-validation, new-site test, final models
   evaluate.py         Baselines (random, supply gap, k-nearest neighbours), metrics, backtest of the pick rule
   validate.py         Diagnostics, the low-confidence distance, Erlang calibration
+  robustness.py       Error pattern on the map, block size, feed coverage per Kreis, parking features
   predict.py          Predictions for all candidates and cells
   optimize.py         Erlang sizing and optimizer (mirror of the page), sensitivity check
   app_data.py         Browser files for the page
   serve.py            Local web server
+server/               Login server (Node.js, Express): accounts, Google login, rate limits, bot protection, monitoring
 tests/                pytest tests (python -m pytest tests)
 requirements.txt      Python packages (scikit-learn pinned: the saved models need the same version)
 ```
@@ -89,6 +92,10 @@ Results: `docs/results/metrics.md` (model against baselines), `backtest.md` (pic
 3. Start the server from the project root: `python src/serve.py`
 4. Open http://localhost:8000/app/ (recommender) or http://localhost:8000/explorer/ (data explorer)
 
+With login, rate limits and bot protection (needs Node.js 24.5 or newer) use this server instead of step 3:
+`cd server`, `npm install`, `npm start`, then open http://localhost:3000/. Google login, Arcjet and monitoring need
+your own keys: `docs/security/setup.md`.
+
 Without the history data (about 78 GB) the model steps still run from `data/processed/` and `data/raw/vg250.zip`:
 `python src/run_pipeline.py --skip extract`. For the page alone, `data/processed/app/`, `kreise_bw.geojson` and
 `laender.geojson` are enough.
@@ -107,6 +114,11 @@ online, and the old data is replaced in one step on the website and in the datab
 bash deploy/setup-server.sh                                    # once, as root on a fresh Ubuntu server
 docker compose exec scheduler python src/refresh.py status     # releases online, last result, next refresh
 ```
+
+## Licence
+
+The code is under the MIT licence (`LICENSE`). The data is not part of it: every source keeps its own licence, see
+`docs/data_sources_summary.md`.
 
 ## Known limits
 

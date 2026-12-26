@@ -10,11 +10,12 @@ site=$(sed -n 's/^SITE_ADDRESS=//p' .env | tail -n 1 | tr -d "\"' \r")
 host=${site#*://}
 host=${host%%[:/,]*}
 
+# Asks like a browser: without a login the answer is then the way to the login page, not an error
 opens() {  # opens /path: asks this server, also when the domain is not set up yet
   case "$site" in
-    "" | :*) curl -fsS -o /dev/null --max-time 10 "http://127.0.0.1$1" ;;
-    http://*) curl -fsS -o /dev/null --max-time 10 --resolve "$host:80:127.0.0.1" "http://$host$1" ;;
-    *) curl -fsS -o /dev/null --max-time 10 --resolve "$host:443:127.0.0.1" "https://$host$1" ;;
+    "" | :*) curl -fsS -H "Accept: text/html" -o /dev/null --max-time 10 "http://127.0.0.1$1" ;;
+    http://*) curl -fsS -H "Accept: text/html" -o /dev/null --max-time 10 --resolve "$host:80:127.0.0.1" "http://$host$1" ;;
+    *) curl -fsS -H "Accept: text/html" -o /dev/null --max-time 10 --resolve "$host:443:127.0.0.1" "https://$host$1" ;;
   esac
 }
 
@@ -29,8 +30,12 @@ problem() {  # prints the first problem, or nothing
   if grep -qx api <<<"$services"; then
     opens /api/health || { echo "the web interface /api/health does not answer"; return; }
   fi
+  if grep -qx auth <<<"$services"; then
+    opens /health || { echo "the login server /health does not answer"; return; }
+  fi
   if docker compose exec -T web test -e /srv/ev-data/current/release.json; then
     opens /data/processed/app/defaults.json || { echo "the data of the page does not open"; return; }
+    docker compose exec -T web test -s /srv/ev-data/current/data/processed/app/defaults.json || { echo "the data of the page is missing"; return; }
   fi
 }
 

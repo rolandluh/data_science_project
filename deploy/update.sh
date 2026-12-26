@@ -7,7 +7,14 @@
 # results are computed, the scheduler rebuilds them on its own (src/refresh.py, rebuild).
 set -euo pipefail
 
-IMAGE=ev-charging-app
+IMAGES=(ev-charging-app ev-charging-auth)
+
+retag() {  # retag latest previous: gives every image that exists a second name
+  local image
+  for image in "${IMAGES[@]}"; do
+    if docker image inspect "$image:$1" >/dev/null 2>&1; then docker tag "$image:$1" "$image:$2"; fi
+  done
+}
 
 start() {
   docker compose up -d --remove-orphans "$@" || return 1
@@ -27,9 +34,9 @@ main() {  # a function: bash has read all of it before git replaces this file
   check=$(mktemp)
   cp deploy/check-site.sh "$check"  # the previous version may not have it
   export APP_DIR=$PWD
-  if docker image inspect "$IMAGE:latest" >/dev/null 2>&1; then docker tag "$IMAGE:latest" "$IMAGE:previous"; fi
+  retag latest previous
 
-  if docker compose build && start && bash "$check"; then
+  if bash deploy/ensure-secrets.sh && docker compose build && start && bash "$check"; then
     rm -f "$check"
     docker image prune -f >/dev/null
     docker compose ps
@@ -40,7 +47,7 @@ main() {  # a function: bash has read all of it before git replaces this file
   docker compose logs --tail 40 >&2 || true
   echo "Going back to $(git rev-parse --short "$old")." >&2
   git reset --quiet --keep "$old"
-  if docker image inspect "$IMAGE:previous" >/dev/null 2>&1; then docker tag "$IMAGE:previous" "$IMAGE:latest"; fi
+  retag previous latest
   if start --no-build && bash "$check"; then
     echo "The previous version is online again. Fix the problem and merge again." >&2
   else

@@ -6,21 +6,24 @@ EV charging station placement for Baden-Württemberg: Python pipeline (data → 
 
 ```bash
 pip install -r requirements.txt
-python src/run_pipeline.py     # All steps in order (extract -> prepare -> analyze -> evaluate -> validate -> predict -> optimize -> app_data)
-python src/run_pipeline.py --rebuild --from optimize   # recompute from a step (asks before deleting its outputs; --yes skips)
-python src/extract.py          # Download raw data (if missing) and generate processed files (skips if output exists)
-python src/serve.py            # Recommender at http://localhost:8000/app/, data explorer at /explorer/ (logs frontend errors to logs/error.log)
-python -m pytest tests         # Tests (features consistency, metrics, diagnostics, optimizer incl. JavaScript agreement via node)
-docker compose up -d --build   # Hosted stack (web, scheduler, api, db); refresh every month via src/refresh.py (docs/deployment.md)
+python src/run_pipeline.py                              # all steps; a step skips outputs that already exist
+python src/run_pipeline.py --rebuild --from analyze     # recompute from a step (deletes its outputs, asks first; --yes skips)
+python src/analyze.py --quick                           # model smoke test (1 repeat, 2 folds)
+python -m pytest tests                                  # all tests; one file: python -m pytest tests/test_features.py
+cd server && npm start                                  # same pages with login, http://localhost:3000 (npm install once)
+cd server && npm run check                              # ESLint and tests of the login server
+python src/serve.py                                     # recommender http://localhost:8000/app/, explorer /explorer/
+docker compose up -d --build                            # Hosted stack (web, auth, scheduler, api, db); refresh every month via src/refresh.py (docs/deployment.md)
 ```
 
-Order: extract → prepare → analyze → evaluate → validate → predict → optimize → app_data. Hosted stack: `docs/deployment.md`.
+Order: extract → prepare → analyze → evaluate → validate → robustness → predict → optimize → app_data. Hosted stack: `docs/deployment.md`.
 
 ## Where to look
 
 - `docs/pipeline.md`: every output file, its function and source, and the history data notes. Read it before changing a pipeline step.
 - `src/params.py`: every tunable value, with its source and rerun command. Put new tunables there.
 - `notes and concepts/`: decision records. Model: `demand_estimation_v1.md`, changes in `demand_estimation_v2.md`, limits in `demand_limitations_v1.md`. Optimizer: `optimizer_v1.md`. Built so far: `implementation_log.md`. Edit this folder only with the user's approval.
+- `docs/security/`: login server (`server/`), rate limits and bot rules. The numbers are in `server/src/limits.js`; change both together.
 - `todos.md`: open items. `docs/results/`: generated reports, never edited by hand.
 
 ## Easy to get wrong
