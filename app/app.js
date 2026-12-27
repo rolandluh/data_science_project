@@ -1031,7 +1031,7 @@ function valuationSite(id) {
   const years = e.g.length;
   return {
     demandGrowth: e.g[years - 1] ** (1 / years) - 1, // average per year of the page's demand scenario for this site
-    servedAt: (rate) => servedPerYear(C.demand[i], pick.points, years, rate, s.slots),
+    servedAt: (rate) => servedPerYear(C.demand[i], pick.points, e.g, rate, s.slots),
     id, type, place: gemName(i), kreis: kreisName(i), parking: parkingLabel(pick), lat: C.lat[i], lon: C.lon[i],
     points: pick.points, served, cost: s.cost, pageNpv: pick.npv, warnings: lowReasons(i), trained: modelMeta.trained,
   };
@@ -1364,7 +1364,8 @@ byId("picks").addEventListener("change", (event) => {
 });
 
 function selectPick(id, fly) {
-  state.active = state.active === id && fly ? null : id;
+  // A second click in the list closes the details. On phones the list is hidden then, so a tap always goes to the site
+  state.active = state.active === id && fly && !phone.matches ? null : id;
   const pick = [...(results.AC?.picks || []), ...(results.DC?.picks || []), ...(results.AC?.near || []), ...(results.DC?.near || [])]
     .find((p) => p.id === id);
   if (pick && pick.type !== state.tab) setTab(pick.type);

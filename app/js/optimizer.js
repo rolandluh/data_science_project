@@ -94,9 +94,13 @@ export function servedCurves(D, g, slots, nTop) {
   return S;
 }
 
-// Served point-hours per day in every year for a fixed number of points when demand grows by `rate` per year (valuation window)
-export function servedPerYear(demand, points, years, rate, slots) {
-  const curves = servedCurves(demand, growthPath(years, { on: true, rate, factors: null }, null), slots, points);
+// Served point-hours per day in every year for a fixed number of points (valuation window). path: demand factor per year of
+// the page's scenario. It is tilted so that demand grows by `rate` per year on average; the scenario's own average rate
+// therefore gives exactly the scenario.
+export function servedPerYear(demand, points, path, rate, slots) {
+  const years = path.length;
+  const tilt = (1 + rate) / path[years - 1] ** (1 / years);
+  const curves = servedCurves(demand, path.map((factor, t) => factor * tilt ** (t + 1)), slots, points);
   return Array.from({ length: years }, (_, t) => curves[t * (points + 1) + points]);
 }
 

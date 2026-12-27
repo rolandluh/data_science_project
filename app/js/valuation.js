@@ -5,13 +5,13 @@ import { FINANCE, downloadValuation, valuation } from "./dcf.js";
 import { escapeHtml, num } from "./util.js";
 
 // [key, label, note, minimum, maximum, step] in percent; "demand" changes the served hours, "rate" the cost settings, the
-// others FINANCE
+// others FINANCE. layout() writes the default value in front of the note
 const SLIDERS = [
-  ["usage", "Share of predicted usage", "100 % is what the model predicts.", 40, 150, 5],
-  ["demand", "Demand growth per year", "Starts at the average of the page's scenario for this site. Cars that find no free point are not counted.", -5, 20, 0.5],
-  ["priceGrowth", "Charging price increase above inflation", `Per year. 0 % is what the model uses: the price rises only with inflation (${FINANCE.inflation * 100} %). If you raise it, think about raising the energy cost too.`, -2, 10, 0.5],
-  ["energyGrowth", "Energy cost increase above inflation", "Per year. 0 % is what the model uses.", -2, 10, 0.5],
-  ["runningGrowth", "Running cost increase above inflation", "Per year, for maintenance and service. 0 % is what the model uses.", -2, 10, 0.5],
+  ["usage", "Share of predicted usage", "That is what the model predicts.", 40, 150, 5],
+  ["demand", "Demand growth per year", "That is the average of the page's scenario for this site. Cars that find no free point are not counted.", -5, 20, 0.1],
+  ["priceGrowth", "Charging price increase above inflation", `Per year. At 0 % the price rises only with inflation (${FINANCE.inflation * 100} %). If you raise it, think about raising the energy cost too.`, -2, 10, 0.5],
+  ["energyGrowth", "Energy cost increase above inflation", "Per year. At 0 % it rises only with inflation.", -2, 10, 0.5],
+  ["runningGrowth", "Running cost increase above inflation", "Per year, for maintenance and service. At 0 % it rises only with inflation.", -2, 10, 0.5],
   ["rate", "Return you ask for per year", "Before inflation. A higher value makes the test stricter.", 0, 15, 0.5],
 ];
 
@@ -32,7 +32,7 @@ export function withChanges(site, changes) {
     if (key === "rate") cost.rate = value / 100;
     else if (key === "demand") {
       served = site.servedAt(value / 100);
-      demandText = `${num(value, 1)} % per year, chosen in the valuation window`;
+      demandText = `${num(value, 1)} % per year on average, chosen in the valuation window`;
     }
     else fin[key] = value / 100;
   }
@@ -113,7 +113,7 @@ function layout(site) {
       <label for="val-${key}">${label}</label>
       <span class="val-exact"><input type="number" min="${Math.min(min, value)}" max="${Math.max(max, value)}" step="any" value="${value}" data-exact="${key}" aria-label="${label}, exact value in percent"> %</span>
       <input id="val-${key}" type="range" min="${Math.min(min, value)}" max="${Math.max(max, value)}" step="${step}" value="${value}" data-slider="${key}">
-      ${note ? `<p class="hint">${note}</p>` : ""}
+      <p class="hint">Default: ${num(value, 1)} %. ${note}</p>
     </div>`;
   }).join("");
   return `<div class="val-window">
@@ -125,6 +125,7 @@ function layout(site) {
       <button class="icon-btn" type="button" data-action="close" aria-label="Close valuation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     </header>
     <p class="val-verdict" data-val="verdict" role="status"></p>
+    <dl class="val-sum" data-val="sum"></dl>
     <div class="val-scroll">
       <dl class="val-facts" data-val="facts"></dl>
       <div class="val-body">
@@ -181,6 +182,15 @@ function update() {
     <span><b>${thin ? "Yes, but only just." : good ? "Yes, it pays off." : "No, it does not pay off."}</b> ${good
       ? `After tax it is worth ${euro(v.npvAfter)} more than it costs, in today's money.${thin ? ` If usage is ${percent(spare, 0)} lower, that is gone.` : ""}`
       : `After tax it falls ${euro(-v.npvAfter)} short of the return you ask for, in today's money.`}</span>`;
+  const before = Math.round(v.npvBefore);
+  const after = Math.round(v.npvAfter);
+  const listed = Math.round(site.pageNpv);
+  const sums = [
+    ["Before tax", before, before === listed ? "same as the lifetime profit in the list" : `lifetime profit in the list: ${euro(listed)}`],
+    ["Tax", after - before, `over ${v.L} years`],
+    ["After tax", after, "in today's money"],
+  ];
+  part("sum").innerHTML = sums.map(([name, value, note]) => `<div><dt>${name}</dt><dd><b>${euro(value)}</b><span class="hint">${note}</span></dd></div>`).join("");
   const needed = v.breakEvenUsage === null ? null : v.breakEvenUsage * fin.usage;
   const facts = [
     ["Investment", euro(v.inv)],
@@ -198,9 +208,19 @@ function update() {
     slider.setAttribute("aria-valuetext", `${num(value, 1)} %`);
   }
   dialog.querySelector('[data-action="reset"]').disabled = !Object.keys(current.changes).length;
-  part("table").innerHTML = `<table><thead><tr><th scope="col">Year</th><th scope="col">Revenue</th><th scope="col">Costs</th><th scope="col">Tax</th><th scope="col">Left over</th><th scope="col">Money back so far</th></tr></thead><tbody>${v.flowAfter.map((flow, t) =>
-    `<tr><th scope="row">${t ? yearName(t) : `${yearName(0)} (building)`}</th><td>${t ? euro(v.revenue[t]) : ""}</td><td>${euro(t ? v.energy[t] + v.running[t] : -v.inv)}</td><td>${t ? euro(v.tax[t]) : ""}</td><td>${euro(flow)}</td><td>${euro(v.cumulative[t])}</td></tr>`).join("")}</tbody></table><p class="hint">A positive tax means a loss that saves the operator tax on other profits.</p>`;
+  part("table").innerHTML = yearTable(v);
   drawCharts();
+}
+
+// All years with a total row. The last column repeats "before tax" in today's money: its total is the lifetime profit
+function yearTable(v) {
+  const total = (values) => euro(values.reduce((a, b) => a + b, 0));
+  const costs = v.energy.map((x, t) => v.invest[t] + x + v.running[t]);
+  const head = ["Year", "Revenue", "Costs", "Before tax", "Tax", "After tax", "Money back so far", "Before tax, in today's money"];
+  const rows = v.flowAfter.map((flow, t) => `<tr><th scope="row">${t ? yearName(t) : `${yearName(0)} (building)`}</th><td>${t ? euro(v.revenue[t]) : ""}</td><td>${euro(costs[t])}</td><td>${euro(v.flowBefore[t])}</td><td>${t ? euro(v.tax[t]) : ""}</td><td>${euro(flow)}</td><td>${euro(v.cumulative[t])}</td><td>${euro(v.valueBefore[t])}</td></tr>`);
+  return `<table><thead><tr>${head.map((name) => `<th scope="col">${name}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody>
+    <tfoot><tr><th scope="row">Total</th><td>${total(v.revenue)}</td><td>${total(costs)}</td><td>${total(v.flowBefore)}</td><td>${total(v.tax)}</td><td>${total(v.flowAfter)}</td><td></td><td>${total(v.valueBefore)}</td></tr></tfoot></table>
+    <p class="hint">In today's money: every later year counts ${percent(v.rate)} less, because of inflation and the return you ask for. A positive tax means a loss that saves the operator tax on other profits.</p>`;
 }
 
 export function openValuation(site) {
@@ -229,7 +249,10 @@ async function saveExcel(button) {
 dialog.addEventListener("input", (event) => {
   const { slider, exact } = event.target.dataset;
   if (!slider && (!exact || event.target.value === "" || !event.target.checkValidity())) return; // half-typed or out of range
-  current.changes[slider || exact] = Number(event.target.value);
+  const key = slider || exact;
+  const value = Number(event.target.value);
+  if (value === pageValue(key)) delete current.changes[key]; // back at the default: use the page's exact value, not the rounded one
+  else current.changes[key] = value;
   update();
 });
 // Leaving a box with an unusable entry puts the value in use back

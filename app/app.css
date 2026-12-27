@@ -1571,6 +1571,20 @@
   background: #b45309;
 }
 
+/* Before tax, tax and after tax stay visible while the sliders move */
+.val-sum {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.val-sum .hint {
+  display: block;
+}
+
 .val-scroll {
   flex: 1;
   min-height: 0;
@@ -1585,15 +1599,18 @@
   margin: 0 0 18px;
 }
 
+.val-sum dt,
 .val-facts dt {
   font-size: 13px;
   color: var(--text-2);
 }
 
+.val-sum dd,
 .val-facts dd {
   margin: 0;
 }
 
+.val-sum b,
 .val-facts b {
   display: block;
   font-size: 19px;
@@ -1742,6 +1759,16 @@
   border-bottom: 1px solid var(--border);
   text-align: right;
   white-space: nowrap;
+}
+
+.val-table thead th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+.val-table tfoot :is(th, td) {
+  border-top: 2px solid var(--border-strong);
+  font-weight: 600;
 }
 
 .val-table th:first-child {
