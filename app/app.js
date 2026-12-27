@@ -82,6 +82,7 @@ function markTab() {
   });
 }
 function setLayers(open) {
+  if (open) map.closePopup(); // an open site hides the layer card (app.css)
   document.body.classList.toggle("layers-open", open);
   markTab();
 }
@@ -1315,6 +1316,10 @@ map.on("popupopen", (event) => {
   // A site popup is tall: without this the map moves back inside its limits and cuts off the top of the popup
   if (event.popup.options.className?.includes("pick-popup")) map.setMaxBounds(null);
 });
+// Phones only (mobile.css): hides the badges with the number of points while the sites are close together
+const markZoom = () => document.querySelector(".map-wrap").classList.toggle("zoomed-out", map.getZoom() < 13);
+map.on("zoomend", markZoom);
+markZoom();
 map.on("popupclose", () => {
   document.querySelector(".map-wrap").classList.remove("popup-open");
   if (!map.options.maxBounds) map.setMaxBounds(viewBounds);

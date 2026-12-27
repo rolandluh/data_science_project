@@ -229,13 +229,20 @@
     max-height: none;
   }
 
-  .pick-popup.stacked .sv-info {
-    max-height: 32dvh;
-  }
-
   .pick-popup.stacked .sv-bubble iframe {
     flex: none;
     height: 170px;
+  }
+
+  /* The zoom buttons and the scale would lie on top of an open site */
+  .popup-open .leaflet-control-zoom,
+  .popup-open .leaflet-control-scale {
+    visibility: hidden;
+  }
+
+  /* Seen from far away the sites overlap: the badges with the number of points would cover the site numbers */
+  .zoomed-out .pick-marker:not(.is-active) .pick-pts {
+    display: none;
   }
 
   .leaflet-control-zoom a {
