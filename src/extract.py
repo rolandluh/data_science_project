@@ -1,9 +1,10 @@
 """Data acquisition: download BKG district boundaries and Bundesnetzagentur charging stations, save Baden-Württemberg subsets."""
 import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
+import download as D
 from functools import lru_cache
 from pathlib import Path
 import json
-import os
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -25,14 +26,8 @@ OUT_PATH = Path("data/processed/kreise_bw.geojson")
 STATES_LAYER = "vg250_01-01.geo84.shape.ebenen/vg250_ebenen_0101/VG250_LAN.shp"
 STATES_OUT = Path("data/processed/laender.geojson")
 
-# The register is republished every few weeks under a new dated file name. The scheduled server refresh
-# (src/refresh.py) finds the newest file on the Bundesnetzagentur download page and passes it in CHARGERS_URL;
-# without that variable the fixed release below is used, as before.
-CHARGERS_URL = os.environ.get(
-    "CHARGERS_URL",
-    "https://data.bundesnetzagentur.de/Bundesnetzagentur/DE/Fachthemen/ElektrizitaetundGas/E-Mobilitaet/Ladesaeulenregister_BNetzA_2026-09-01.csv",
-)
-CHARGERS_PATH = Path("data/raw") / CHARGERS_URL.rsplit("/", 1)[-1]
+# The register is republished every few weeks under a new dated file name and old files disappear, so there is no fixed
+# link: D.register_file() takes CHARGERS_URL (set by src/refresh.py), a register already in data/raw, or the newest online
 CHARGERS_OUT = Path("data/processed/ladesaeulen.json")
 
 POP_URL = "https://www.destatis.de/static/DE/zensus/gitterdaten/Zensus2022_Bevoelkerungszahl.zip"
@@ -79,7 +74,7 @@ def save_districts():
         print(f"{OUT_PATH} already exists, skipping")
         return
     if not ZIP_PATH.exists():
-        urllib.request.urlretrieve(URL, ZIP_PATH)
+        D.fetch(URL, ZIP_PATH)
 
     kreise = gpd.read_file(f"/vsizip/{ZIP_PATH.as_posix()}/{LAYER}", encoding="utf-8")
     # AGS 08 = Baden-Württemberg; 5-digit keys are districts
@@ -95,7 +90,7 @@ def save_states():
         print(f"{STATES_OUT} already exists, skipping")
         return
     if not ZIP_PATH.exists():
-        urllib.request.urlretrieve(URL, ZIP_PATH)
+        D.fetch(URL, ZIP_PATH)
 
     states = gpd.read_file(f"/vsizip/{ZIP_PATH.as_posix()}/{STATES_LAYER}", encoding="utf-8")
     # Merge multi-row entries so each state is one shape
@@ -108,11 +103,10 @@ def save_chargers():
     if CHARGERS_OUT.exists():
         print(f"{CHARGERS_OUT} already exists, skipping")
         return
-    if not CHARGERS_PATH.exists():
-        urllib.request.urlretrieve(CHARGERS_URL, CHARGERS_PATH)
+    chargers_path = D.register_file(Path("data/raw"))
 
     # The first 10 lines are notes; the header is on line 11
-    chargers = pd.read_csv(CHARGERS_PATH, sep=";", skiprows=10, encoding="utf-8-sig", dtype=str)
+    chargers = pd.read_csv(chargers_path, sep=";", skiprows=10, encoding="utf-8-sig", dtype=str)
     chargers = chargers[chargers["Bundesland"] == "Baden-Württemberg"]
     # Public keys are long cryptographic strings, not useful for the map
     chargers = chargers.drop(columns=[col for col in chargers.columns if col.startswith("Public Key")])
@@ -129,7 +123,7 @@ def save_chargers():
 def read_bw_population_cells():
     """Zensus 2022 100 m cells summed to 500 m cells; populated cells whose centre lies in Baden-Württemberg, as lat/lon points."""
     if not POP_ZIP_PATH.exists():
-        urllib.request.urlretrieve(POP_URL, POP_ZIP_PATH)
+        D.fetch(POP_URL, POP_ZIP_PATH)
     with zipfile.ZipFile(POP_ZIP_PATH) as archive:
         with archive.open(POP_CSV) as file:
             cells = pd.read_csv(file, sep=";", usecols=["x_mp_100m", "y_mp_100m", "Einwohner"])
@@ -240,7 +234,7 @@ HOME_CHARGING_RATE = 0.9
 def read_house_shares():
     """Zensus 2022 dwellings by building type, 100 m cells summed to 500 m: share of dwellings in 1- and 2-family houses."""
     if not DWELL_ZIP_PATH.exists():
-        urllib.request.urlretrieve(DWELL_URL, DWELL_ZIP_PATH)
+        D.fetch(DWELL_URL, DWELL_ZIP_PATH)
     columns = ["x_mp_100m", "y_mp_100m", *DWELL_HOUSE_COLUMNS, *DWELL_OTHER_COLUMNS]
     with zipfile.ZipFile(DWELL_ZIP_PATH) as archive:
         with archive.open(DWELL_CSV) as file:
@@ -475,12 +469,23 @@ def _load_parking_csv(path, columns):
     return gdf[columns + ["geometry"]]
 
 
+def _check_parking_csv(path):
+    with open(path, encoding="utf-8", errors="replace") as file:
+        header = file.readline()
+    if "geometry" not in header:  # the map server reports its errors as a normal answer
+        raise ValueError(f"MobiData BW did not send a parking table: {header[:200]!r}")
+
+
 def save_parking():
     if PARK_OUT.exists():
         print(f"{PARK_OUT} already exists, skipping")
         return
     if not PARK_CSV_PATH.exists():
-        urllib.request.urlretrieve(PARK_URL, PARK_CSV_PATH)
+        try:
+            D.fetch(PARK_URL, PARK_CSV_PATH, check=_check_parking_csv)
+        except D.DownloadError as error:
+            D.keep_previous(PARK_OUT, error)
+            return
 
     off_street = _load_parking_csv(PARK_CSV_PATH, PARK_COLUMNS)
 
@@ -572,7 +577,8 @@ def save_historic_stations():
 
 
 OSM_PARK_OUT = Path("data/processed/parkplaetze_osm_bw.geojson")
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Public servers with the same data; the next one is asked when one is overloaded
+OVERPASS_URLS = ["https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter"]
 OVERPASS_QUERY = """
 [out:json][timeout:300];
 area["name"="Baden-Württemberg"]["admin_level"="4"]->.bw;
@@ -581,14 +587,21 @@ out center;
 """
 
 
+def _check_overpass(answer):
+    if answer.get("remark") or not answer.get("elements"):  # a query that ran out of time still answers with status 200
+        raise ValueError(f"no complete result: {answer.get('remark', 'no parking sites')}")
+
+
 def save_osm_parking():
     if OSM_PARK_OUT.exists():
         print(f"{OSM_PARK_OUT} already exists, skipping")
         return
-    import requests
-    resp = requests.post(OVERPASS_URL, data={"data": OVERPASS_QUERY}, timeout=300)
-    resp.raise_for_status()
-    elements = resp.json().get("elements", [])
+    try:
+        answer = D.post_for_json(OVERPASS_URLS, {"data": OVERPASS_QUERY}, "OpenStreetMap parking", check=_check_overpass)
+    except D.DownloadError as error:
+        D.keep_previous(OSM_PARK_OUT, error)
+        return
+    elements = answer["elements"]
     features = []
     for el in elements:
         if el["type"] == "node":
@@ -700,13 +713,21 @@ def _classify_osm_point(tags):
 
 
 @lru_cache(maxsize=1)
+def _osm_download_error():
+    """Download the OpenStreetMap extract if needed; returns the error, so five layers do not wait for it five times."""
+    try:
+        if not OSM_PBF_PATH.exists():
+            D.fetch(OSM_PBF_URL, OSM_PBF_PATH)
+    except D.DownloadError as error:
+        return error
+    return None
+
+
+@lru_cache(maxsize=1)
 def _read_osm():
     """Read roads, road points, POIs, substations and power lines from the PBF in one pass (several minutes)."""
     import osmium
     import shapely
-
-    if not OSM_PBF_PATH.exists():
-        urllib.request.urlretrieve(OSM_PBF_URL, OSM_PBF_PATH)
 
     layers = {"roads": [], "road_points": [], "pois": [], "substations": [], "power_lines": []}
     wkb = osmium.geom.WKBFactory()
@@ -789,6 +810,10 @@ def _dedupe_pois(pois):
 def _save_osm_layer(layer, out_path, predicate="within"):
     if out_path.exists():
         print(f"{out_path} already exists, skipping")
+        return
+    error = _osm_download_error()
+    if error:
+        D.keep_previous(out_path, error)
         return
     rows = _read_osm()[layer]
     features = gpd.GeoDataFrame([row[1] for row in rows], geometry=[row[0] for row in rows], crs="EPSG:4326")

@@ -3,9 +3,9 @@
 The tables have no coordinates, so site positions come from the SVZ station list on MobiData BW.
 """
 import error_log  # noqa: F401 (logs uncaught errors to logs/error.log)
+import download as D
 from pathlib import Path
 import re
-import urllib.request
 import zipfile
 
 import geopandas as gpd
@@ -53,7 +53,7 @@ def save_traffic_counters():
         print(f"{COUNTERS_ZIP} not found, skipping traffic counters: this file has no download link yet")
         return
     if not SVZ_PATH.exists():
-        urllib.request.urlretrieve(SVZ_URL, SVZ_PATH)
+        D.fetch(SVZ_URL, SVZ_PATH)
 
     with zipfile.ZipFile(COUNTERS_ZIP) as archive:
         table = _read_counters(archive)

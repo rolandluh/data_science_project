@@ -1,6 +1,6 @@
 # Economic sensitivity check
 
-Generated 2026-12-23 16:27 UTC by `python src/optimize.py`. Whole of Baden-Württemberg, placeholder budgets AC €500,000 and DC €2,000,000. Sizing by the Erlang marginal-pair rule over the lifetime (AC 10 / DC 10 years, optimizer_v1 §4), demand growth Kreis scenario factors 2030 / 2035 (StandortTOOL, own Kreis supply trend), existing-station spacing AC 250 m and DC 1,000 m (candidates closer to an existing station of their class are not eligible). One value changed at a time; everything else at the defaults in `src/params.py` (optimizer_v1 §8, cost table: notes and concepts/charging_cost_table.md).
+Generated 2026-12-26 14:34 UTC by `python src/optimize.py`. Whole of Baden-Württemberg, placeholder budgets AC €500,000 and DC €2,000,000. Sizing by the Erlang marginal-pair rule over the lifetime (AC 10 / DC 10 years, optimizer_v1 §4), demand growth Kreis scenario factors 2030 / 2035 (StandortTOOL, own Kreis supply trend), existing-station spacing AC 250 m and DC 1,000 m (candidates closer to an existing station of their class are not eligible). One value changed at a time; everything else at the defaults in `src/params.py` (optimizer_v1 §8, cost table: notes and concepts/charging_cost_table.md).
 
 Columns: picks; overlap = share of the default picks that are picked again; profitable = candidates with a lifetime profit above 0 among the eligible candidates; flips = candidates that became unprofitable / profitable (or ineligible / eligible) compared with the default; mean points of the picks; share of the picks with more than 2 points; total lifetime profit and average profit per year of the picks; break-even = predicted occupancy per point at 2 points at which a 2-point site has a lifetime profit of 0 (with the row's growth; with Kreis factors for a Kreis with the median factor per year).
 
@@ -35,6 +35,9 @@ Columns: picks; overlap = share of the default picks that are picked again; prof
 | growth 10% per year (no Kreis factors) | 45 | 38% | 22,845 | 0 / 21,517 | 2.0 | 0% | 563,645 | 69,492 | 11.9% (2.8 h) |
 | existing-station spacing off (0 m) | 45 | 11% | 3,912 | 0 / 2,584 | 2.0 | 0% | 234,409 | 28,900 | 19.6% (4.7 h) |
 | existing-station spacing = pick spacing (500 / 3000 m) | 45 | 18% | 215 | 1,113 / 0 | 2.0 | 0% | 52,601 | 6,485 | 19.6% (4.7 h) |
+| spacing between picks 0 / 0 m | 45 | 7% | 1,328 | 0 / 0 | 2.0 | 0% | 294,712 | 36,335 | 19.6% (4.7 h) |
+| spacing between picks 250 / 1500 m | 45 | 62% | 1,328 | 0 / 0 | 2.0 | 0% | 168,463 | 20,770 | 19.6% (4.7 h) |
+| spacing between picks 1000 / 6000 m | 45 | 62% | 1,328 | 0 / 0 | 2.0 | 0% | 125,250 | 15,442 | 19.6% (4.7 h) |
 
 ## DC
 
@@ -67,6 +70,9 @@ Columns: picks; overlap = share of the default picks that are picked again; prof
 | growth 10% per year (no Kreis factors) | 12 | 50% | 5,517 | 0 / 876 | 2.0 | 0% | 5,525,500 | 681,244 | 4.1% (1.0 h) |
 | existing-station spacing off (0 m) | 12 | 25% | 14,415 | 0 / 9,774 | 2.0 | 0% | 4,561,806 | 562,429 | 7.0% (1.7 h) |
 | existing-station spacing = pick spacing (500 / 3000 m) | 12 | 0% | 1,669 | 2,972 / 0 | 2.0 | 0% | 2,271,015 | 279,996 | 7.0% (1.7 h) |
+| spacing between picks 0 / 0 m | 12 | 33% | 4,641 | 0 / 0 | 2.0 | 0% | 4,097,891 | 505,233 | 7.0% (1.7 h) |
+| spacing between picks 250 / 1500 m | 12 | 92% | 4,641 | 0 / 0 | 2.0 | 0% | 3,651,759 | 450,229 | 7.0% (1.7 h) |
+| spacing between picks 1000 / 6000 m | 12 | 75% | 4,641 | 0 / 0 | 2.0 | 0% | 3,535,784 | 435,930 | 7.0% (1.7 h) |
 
 ## Distance of the picks to the nearest existing station of the same class
 

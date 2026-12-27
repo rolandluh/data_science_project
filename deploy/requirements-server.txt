@@ -1,3 +1,5 @@
 # Extra packages of the server image (Dockerfile), on top of requirements.txt
 psycopg[binary]>=3.2   # Postgres driver for src/load_database.py
+flask>=3.1              # web interface (src/api.py)
+gunicorn>=23            # runs Flask on the server
 tzdata                 # time zones for the scheduler (Europe/Berlin) in the slim image
