@@ -96,7 +96,7 @@ GeoJSON with the 44 districts (`properties.AGS`) and `state`, the outline of Bad
 
 ## Files
 
-`index.html`, `app.js`, `app.css` (additions to `style.css`), `explain.json` (info texts), `js/optimizer.js` (sizing and optimizer, pure functions), `js/tour.js` (guide), `js/dcf.js` (valuation and Excel file), `js/valuation.js` (valuation window), `js/util.js`, `js/status.js`, `js/errorlog.js` (helpers; errors are logged to `logs/error.log` by `src/serve.py`).
+`index.html`, `app.js`, `app.css` (additions to `style.css`), `mobile.css` (phone layout with a tab bar, up to 640 px), `explain.json` (info texts), `js/optimizer.js` (sizing and optimizer, pure functions), `js/tour.js` (guide), `js/dcf.js` (valuation and Excel file), `js/valuation.js` (valuation window), `js/util.js`, `js/status.js`, `js/errorlog.js` (helpers; errors are logged to `logs/error.log` by `src/serve.py`).
 
 ## Close to profitable, not proposed
 

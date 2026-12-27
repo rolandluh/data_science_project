@@ -343,6 +343,7 @@ export function initTour(app) {
     // On narrow screens inputs and results are drawers: open the one this step needs
     app.setSidebar(step.panel === "sidebar");
     app.setResults(step.panel === "results");
+    app.setLayers(Boolean(step.target && step.target.includes(".layer-card"))); // hidden on phones until opened (mobile.css)
     if (step.enter) step.enter();
     [shade, card].forEach((el) => { el.hidden = false; });
     tick();

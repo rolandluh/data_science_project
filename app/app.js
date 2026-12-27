@@ -71,10 +71,35 @@ systemDark.addEventListener("change", () => {
   if (!root.dataset.theme) themeChanged();
 });
 
+// Tab bar on phones (mobile.css): one view at a time; data-tab is the body class of the view, "" is the map
+const tabs = [...document.querySelectorAll("[data-tab]")];
+const phone = matchMedia("(max-width: 640px)");
+function markTab() {
+  const open = tabs.find((tab) => tab.dataset.tab && document.body.classList.contains(tab.dataset.tab));
+  tabs.forEach((tab) => {
+    const current = tab === (open || tabs.find((other) => !other.dataset.tab));
+    tab.classList.toggle("is-current", current);
+    tab.setAttribute("aria-current", String(current));
+  });
+}
+function setLayers(open) {
+  if (open) map.closePopup(); // an open site hides the layer card (app.css)
+  if (open) document.querySelector(".layer-card").open = true; // the Layers tab of phones shows the switches at once
+  document.body.classList.toggle("layers-open", open);
+  markTab();
+}
+function showTab(view) {
+  setSidebar(view === "sidebar-open");
+  setResults(view === "results-open");
+  setLayers(view === "layers-open");
+}
+tabs.forEach((tab) => tab.addEventListener("click", () => showTab(tab.dataset.tab)));
+phone.addEventListener("change", () => showTab("")); // turning the phone or resizing starts at the map
+
 const drawerOpen = () => document.body.classList.contains("sidebar-open") || document.body.classList.contains("results-open");
 // The map behind an open drawer cannot be reached with the keyboard (drawers exist only on small screens)
 function syncInert() {
-  document.querySelector(".map-wrap").inert = drawerOpen() && getComputedStyle(byId("sidebar-toggle")).display !== "none";
+  document.querySelector(".map-wrap").inert = drawerOpen() && (phone.matches || getComputedStyle(byId("sidebar-toggle")).display !== "none");
 }
 window.addEventListener("resize", syncInert);
 
@@ -85,6 +110,7 @@ function drawer(bodyClass, toggleId, closeId) {
     button.setAttribute("aria-expanded", String(open));
     byId("scrim").hidden = !drawerOpen();
     syncInert();
+    markTab();
   };
   button.addEventListener("click", () => {
     const open = !document.body.classList.contains(bodyClass);
@@ -1235,6 +1261,7 @@ function renderResultLists() {
   TYPES.forEach((type) => {
     byId(`tab-count-${type}`).textContent = results[type] ? results[type].picks.length : 0;
   });
+  byId("tab-badge").textContent = TYPES.reduce((sum, type) => sum + (results[type] ? results[type].picks.length : 0), 0) || "";
   const res = results[state.tab];
   const list = byId("picks");
   renderNear(res);
@@ -1344,11 +1371,12 @@ function selectPick(id, fly) {
   renderResults();
   if (fly) renderPicks(); // markers are only rebuilt from the list, so a marker click keeps its popup open
   if (pick && state.active === id) {
+    if (fly && phone.matches) showTab(""); // the list covers the map on phones
     if (fly) map.flyTo([C.lat[pick.i], C.lon[pick.i]], Math.max(map.getZoom(), 16), flight());
     const marker = markers.get(id);
     if (marker && fly) setTimeout(() => marker.openPopup(), calmMotion.matches ? 0 : 650);
     const row = byId("picks").querySelector(`[data-id="${id}"]`) || byId("near").querySelector(`[data-id="${id}"]`);
-    if (row) row.scrollIntoView({ block: "nearest" });
+    if (row && !phone.matches) row.scrollIntoView({ block: "nearest" }); // on phones the list is closed now
   }
 }
 
@@ -1357,6 +1385,10 @@ map.on("popupopen", (event) => {
   // A site popup is tall: without this the map moves back inside its limits and cuts off the top of the popup
   if (event.popup.options.className?.includes("pick-popup")) map.setMaxBounds(null);
 });
+// Phones only (mobile.css): hides the badges with the number of points while the sites are close together
+const markZoom = () => document.querySelector(".map-wrap").classList.toggle("zoomed-out", map.getZoom() < 13);
+map.on("zoomend", markZoom);
+markZoom();
 map.on("popupclose", () => {
   document.querySelector(".map-wrap").classList.remove("popup-open");
   if (!map.options.maxBounds) map.setMaxBounds(viewBounds);
@@ -1586,7 +1618,7 @@ async function start() {
     await loadContext();
     applyLayers();
     run();
-    initTour({ state, map, missingInputs, activeTypes, setSidebar, setResults, fitArea });
+    initTour({ state, map, missingInputs, activeTypes, setSidebar, setResults, setLayers, fitArea });
   } catch (error) {
     console.error("App failed to start", error);
     fatal(`The data could not be read (${escapeHtml(error.message)}). The files may be outdated or incomplete; regenerate them:`);
