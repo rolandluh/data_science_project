@@ -4,6 +4,7 @@ The pipeline steps are replaced by a stand-in that writes small valid files, so 
 network. Tests that switch the `current` link need symbolic links (Linux, the Docker image, CI); on Windows without
 the right to create them they are skipped.
 """
+import gzip
 import json
 import os
 import threading
@@ -17,6 +18,7 @@ import sklearn
 
 import download as D
 import load_database as LD
+import page_files as PF
 import refresh as RF
 import release_checks as RC
 
@@ -608,3 +610,38 @@ def test_release_killed_before_it_went_online_is_removed(store):
     store.write_status(state="running", release=unfinished.name)
     RF.recover_interrupted(store)
     assert store.complete_releases() == [before]
+
+
+# ---------------------------------------------------------------------------
+# Files for the browser (src/page_files.py)
+# ---------------------------------------------------------------------------
+
+
+def _write_borders_sources(processed: Path) -> None:
+    ring = [[9.0, 48.0], [9.5, 48.0], [9.5, 48.5], [9.0, 48.0]]
+    for name, ags in (("kreise_bw", "08111"), ("laender", "08")):
+        _json(processed / f"{name}.geojson", {"type": "FeatureCollection", "features": [
+            {"type": "Feature", "properties": {"AGS": ags}, "geometry": {"type": "Polygon", "coordinates": [ring]}}] * 100})
+
+
+def test_a_new_release_goes_online_with_its_browser_files(store, fake_pipeline):
+    _write_borders_sources(online_release(store) / "data" / "processed")
+    processed = RF.refresh(store, retrain=False, use_db=False) / "data" / "processed"
+    assert PF.complete(processed)
+    for name in RC.APP_FILES:
+        assert gzip.decompress(PF.compressed(processed / name).read_bytes()) == (processed / name).read_bytes()
+
+
+def test_scheduler_adds_browser_files_to_the_release_online_without_a_new_release(store, fake_pipeline, monkeypatch):
+    release = online_release(store)
+    _write_borders_sources(release / "data" / "processed")
+    monkeypatch.setattr(RF, "is_due", lambda *_: (False, ""))
+    monkeypatch.setattr(RF, "needs_rebuild", lambda *_: False)
+    RF.scheduler_check(store)
+    assert PF.complete(release / "data" / "processed") and store.current() == release and not fake_pipeline["steps"]
+
+
+def test_problem_with_browser_files_does_not_stop_the_release(store, fake_pipeline, monkeypatch):
+    before = online_release(store)
+    monkeypatch.setattr(PF, "write_release", lambda _: (_ for _ in ()).throw(OSError("disk")))
+    assert RF.refresh(store, retrain=False, use_db=False) == store.current() != before

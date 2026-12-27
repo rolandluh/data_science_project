@@ -90,7 +90,7 @@
   },
   "budget_summary": {
     "title": "Budget summary",
-    "text": "Per type: the budget, how much the picks use, the number of picks, their total lifetime profit and average profit per year, and how many candidates in the area are profitable at all. A remainder is normal: the next-best site no longer fits, and the optimizer then tries cheaper sites further down the ranking. If no candidate is profitable, the cost settings (price, energy cost, investment) leave no room for a site in this area.",
+    "text": "Per type: the budget, how much the picks use, the number of picks, their total lifetime profit and average profit per year, and how many candidates in the area are profitable at all. A remainder is normal: the other profitable sites are too close to a recommended one (minimum spacing under Advanced) or cost more than what is left. If no candidate is profitable, the cost settings (price, energy cost, investment) leave no room for a site in this area.",
     "ref": "optimizer_v1 §5-§6"
   },
   "picks": {
@@ -182,6 +182,11 @@
     "title": "Why this number of points",
     "text": "One row per pair of points. Rescued hours = how many more point-hours a day the site serves with this pair than without it, in the first and the last year of its lifetime. Value = the margin of those hours over the lifetime, discounted; cost = the pair's investment (for the first pair: the whole site) plus its discounted running costs. A pair is built when its value covers its cost; the first row that does not pay is shown too.",
     "ref": "optimizer_v1 §4"
+  },
+  "dcf": {
+    "title": "Valuation",
+    "text": "Show valuation opens a window that answers whether the site is worth building: value after tax, payback, yearly return, and revenue and costs for every year. Sliders change the usage, the yearly growth of demand, the yearly increase of price and costs above inflation (0 % = as in the model), and the return you ask for. Excel downloads the same calculation (discounted cash flow) with live formulas. Before tax and without changes it gives the lifetime profit of this page.",
+    "ref": "app/js/dcf.js, app/js/valuation.js; sources on the Notes sheet of the Excel file"
   },
   "lifetime_profit": {
     "title": "Lifetime profit",

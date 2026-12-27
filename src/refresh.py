@@ -60,6 +60,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import error_log
+import page_files as PF
 import params as P
 import release_checks as RC
 from download import PREVIOUS_ENV, UNAVAILABLE_ENV, discover_register
@@ -469,6 +470,28 @@ def load_database(processed: Path, release_name: str, log: Log) -> None:
                            f"previous release")
 
 
+def write_page_files(processed: Path, log) -> None:
+    """Small and compressed copies for the browser. Without them the page works too, only slower."""
+    started = time.monotonic()
+    try:
+        count = PF.write_release(processed)
+        log(f"Compressed {count} files for the browser ({time.monotonic() - started:.0f} s)")
+    except Exception as error:  # noqa: BLE001 (never a reason to keep a good release offline)
+        log(f"WARNING: files for the browser not compressed, the page loads more slowly: {error}")
+
+
+def add_missing_page_files(store: Store) -> None:
+    """For a release that went online before src/page_files.py existed."""
+    current = store.current()
+    if current is None or PF.complete(current / "data" / "processed"):
+        return
+    try:
+        with store.lock():
+            write_page_files(current / "data" / "processed", lambda message: print(message, flush=True))
+    except RefreshError:  # a run is going on; it writes the files for its own release
+        pass
+
+
 def finish(store: Store, partial: Path, release_id: str, manifest: dict, problems: list, log: Log,
            use_db: bool) -> Path:
     """Checks passed: name the release, load the database, put it online, clean up."""
@@ -480,6 +503,7 @@ def finish(store: Store, partial: Path, release_id: str, manifest: dict, problem
     if errors:
         raise RefreshError(f"{len(errors)} check(s) failed: " + " | ".join(errors))
     log("All checks passed")
+    write_page_files(partial / "data" / "processed", log)
     release = partial.with_name(release_id)
     partial.rename(release)
     try:
@@ -848,6 +872,7 @@ def scheduler_check(store: Store, upload: tuple | None = None) -> tuple | None:
         print(f"Nothing online yet: importing {seed}", flush=True)
         import_release(store, seed)
         return None
+    add_missing_page_files(store)
     due, why = is_due(store, now)
     if due:
         print(f"Refresh due: {why}", flush=True)

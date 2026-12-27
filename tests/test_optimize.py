@@ -221,6 +221,19 @@ def test_never_picks_unprofitable_and_handles_an_empty_area():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
+@pytest.mark.parametrize("rate", [-0.05, 0.0, 0.02, 0.2])
+def test_served_hours_of_the_valuation_window_match_python(rate):
+    """Demand growth slider: same served hours as the Erlang curves of optimize.py, never above 24 h per point."""
+    code = ("import { servedPerYear } from './app/js/optimizer.js';"
+            f"const slots = {json.dumps({k: list(map(float, v)) for k, v in SLOTS.items()})};"
+            f"process.stdout.write(JSON.stringify(servedPerYear(9, 2, 10, {rate}, slots)));")
+    js = json.loads(subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, check=True).stdout)
+    growth = (1 + rate) ** np.arange(1, 11)
+    assert js == pytest.approx(list(O.served_curves([9.0], growth, SLOTS, 2)[0, :, 2]), rel=1e-9)
+    assert max(js) <= 48
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
 @pytest.mark.parametrize("variant", ["growth on", "growth off", "kreis factors, lifetime 3"])
 def test_python_and_javascript_agree(tmp_path, variant):
     cands, s = _case()
