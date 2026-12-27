@@ -55,7 +55,7 @@ def server(tmp_path):
     source, folder, tools = tmp_path / "source", tmp_path / "server", tmp_path / "tools"
     (source / "deploy").mkdir(parents=True)
     tools.mkdir()
-    for name in ("update.sh", "check-site.sh"):
+    for name in ("update.sh", "check-site.sh", "ensure-secrets.sh"):
         (source / "deploy" / name).write_bytes((DEPLOY / name).read_bytes().replace(b"\r\n", b"\n"))
     (source / "version.txt").write_text("first\n")
     (source / ".gitignore").write_text(".env\n")
@@ -86,6 +86,7 @@ def test_good_version_goes_online_and_the_web_server_is_restarted(server):
     assert result.returncode == 0, result.stderr
     assert server.running.read_text() == "second\n"
     assert "--force-recreate web" in server.calls.read_text()  # otherwise a new Caddyfile has no effect
+    assert "\nJWT_SECRET=" in (server.folder / ".env").read_text()  # the login server does not start without it
 
 
 @pytest.mark.parametrize("version, problem", [("broken-page", "the page /app/ does not open"),
@@ -97,7 +98,8 @@ def test_version_that_does_not_work_is_undone_and_reported(server, version, prob
     assert "The previous version is online again" in result.stderr
     assert server.running.read_text() == "first\n"
     assert (server.folder / "version.txt").read_text() == "first\n"
-    assert "docker tag ev-charging-app:previous ev-charging-app:latest" in server.calls.read_text()
+    for image in ("ev-charging-app", "ev-charging-auth"):
+        assert f"docker tag {image}:previous {image}:latest" in server.calls.read_text()
     assert server("repaired").returncode == 0  # the next merge is deployed normally
     assert server.running.read_text() == "repaired\n"
 

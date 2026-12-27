@@ -21,6 +21,24 @@ permissions:
   contents: read # the jobs can read the code, but not change the repository
 
 jobs:
+  login-server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: ESLint and tests
+        run: npm run check
+      - name: Known security problems in the packages
+        run: npm audit --omit=dev --audit-level=high
+
   secrets:
     runs-on: ubuntu-latest
     steps:
@@ -57,19 +75,23 @@ jobs:
       - name: Check docker-compose.yml
         run: |
           cp deploy/.env.example .env
+          bash deploy/ensure-secrets.sh
           docker compose config --quiet
+      - name: Check the Caddyfile
+        run: docker run --rm -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile
       - name: Start everything the way the server does and open the page
         # Port 443 is sometimes already in use on GitHub's machines. The page is opened through port 80, so only that
         # port is published here; the server still uses both (docker-compose.yml).
         run: |
           printf 'services:\n  web:\n    ports: !override ["80:80"]\n' > docker-compose.override.yml
           docker tag ev-charging-app:ci ev-charging-app:latest
+          docker compose build auth
           docker compose up -d --no-build
           bash deploy/check-site.sh || { docker compose ps; docker compose logs --tail 40; exit 1; }
           docker compose down --volumes
 
   deploy:
-    needs: [secrets, test]
+    needs: [secrets, test, login-server]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     env:

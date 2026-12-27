@@ -420,7 +420,8 @@ def load_inputs():
     return df, slots, kreis_factors(df["kreis"].unique())
 
 
-def run_all(df, costs, slots, growth, budgets=P.BUDGET_PLACEHOLDER_EUR, existing=P.EXISTING_SPACING_M):
+def run_all(df, costs, slots, growth, budgets=P.BUDGET_PLACEHOLDER_EUR, existing=P.EXISTING_SPACING_M,
+            spacing=P.SPACING_M):
     """Optimizer per class over the eligible candidates (at least existing[cls] m from a same-class existing station)."""
     out = {}
     for cls in ("AC", "DC"):
@@ -428,7 +429,7 @@ def run_all(df, costs, slots, growth, budgets=P.BUDGET_PLACEHOLDER_EUR, existing
         cands = [{"id": int(i), "lat": float(a), "lon": float(b), "demand": float(d), "sat": bool(t), "kreis": k}
                  for i, a, b, d, t, k in zip(sub["cand_id"], sub["lat"], sub["lon"], sub["demand"], sub["sat"], sub["kreis"])]
         s = {"cost": costs[cls], "slots": slots[cls], "growth": growth, "maxPoints": P.MAX_POINTS[cls],
-             "spacing": P.SPACING_M[cls], "budget": budgets[cls]}
+             "spacing": spacing[cls], "budget": budgets[cls]}
         prep = prepare_sites(cands, s)
         out[cls] = optimize(cands, s, prep)
         out[cls]["profitable_ids"] = {cands[i]["id"] for i in np.nonzero(prep["npv"] > 0)[0]}
@@ -480,6 +481,9 @@ def sensitivity(df, slots, factors):
     for label, existing in (("existing-station spacing off (0 m)", {"AC": 0, "DC": 0}),
                             (f"existing-station spacing = pick spacing ({P.SPACING_M['AC']} / {P.SPACING_M['DC']} m)", P.SPACING_M)):
         table[label] = summarize(run_all(df, base_costs, slots, g0, existing=existing), base, base_costs, slots, g0)
+    for spacing in P.SENSITIVITY_SPACING_M:
+        table[f"spacing between picks {spacing['AC']} / {spacing['DC']} m"] = summarize(
+            run_all(df, base_costs, slots, g0, spacing=spacing), base, base_costs, slots, g0)
     return base, table, g0
 
 

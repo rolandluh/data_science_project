@@ -12,7 +12,7 @@ HOW TO APPLY A CHANGE (each block below has a "RERUN:" line)
 - Steps skip outputs that already exist, so a changed value only takes effect after --rebuild deletes the outputs
   of the first step that reads it; that step and every later step are then computed again:
       python src/run_pipeline.py --rebuild --from <step>        (asks before deleting; add --yes to skip the question)
-- Steps in order: extract -> prepare -> analyze -> evaluate -> validate -> predict -> optimize -> app_data.
+- Steps in order: extract -> prepare -> analyze -> evaluate -> validate -> robustness -> predict -> optimize -> app_data.
   No parameter here needs `extract` again.
 - Then reload the page (http://localhost:8000/app/); the server does not need a restart.
 - Cost and price values can also be changed in the page itself (Budget -> Detailed), without any rerun: the values
@@ -160,6 +160,15 @@ COMPARE_FEATURES = ["residents_1km", "income_1km", "ev_share_5km", "house_share_
                     "poi_retail_500m", "poi_office_500m", "dist_major_road_m", "dist_motorway_m", "points_1km",
                     "dist_station_m", "dist_substation_m"]  # feed vs register comparison
 
+# Robustness checks (src/robustness.py), all assumed. Report only, the page is unchanged.
+# RERUN: python src/run_pipeline.py --only robustness    (BLOCK_SIZES_M and ROBUSTNESS_REPEATS also need --rebuild)
+MORAN_BANDS_M = [0, 1000, 2000, 5000, 10000, 20000]  # distance bands for Moran's I of the residuals
+MORAN_PERMUTATIONS = 999
+KREIS_MIN_SITES = 15  # a Kreis needs this many sites of a class for its mean residual
+KREIS_BIAS_Z = 3  # listed if the mean residual is more than 3 standard errors from 0 (strict: many Kreise are tested)
+BLOCK_SIZES_M = [1000, 2000, 5000, 10000]  # must contain BLOCK_M
+ROBUSTNESS_REPEATS = 3  # the spread over the repeats is small (about 0.005 in Spearman)
+
 # Low-confidence flag (v1 §7): far from every training site, or key features outside the training range
 # RERUN: python src/run_pipeline.py --rebuild --from predict     (~1 min)
 LOW_CONFIDENCE_DEFAULT_M = 2000  # fallback only: used when data/processed/model/validation.json (src/validate.py) is missing
@@ -240,6 +249,7 @@ SENSITIVITY = {
 # ---------------------------------------------------------------------------
 # RERUN: python src/run_pipeline.py --rebuild --from optimize    (< 1 min)
 SPACING_M = {"AC": 500, "DC": 3000}  # minimum distance between picks of the same class (decided)
+SENSITIVITY_SPACING_M = [{"AC": 0, "DC": 0}, {"AC": 250, "DC": 1500}, {"AC": 1000, "DC": 6000}]  # off, half, double (report only)
 # Minimum distance of a pick to the nearest EXISTING register station of the same class (requested 9 Dec 2026; values
 # decided 9 Dec 2026). Without it most picks sit next to existing stations (AC median 178 m), because residents drive the
 # prediction and the competition features lower it only a little. AC 250 m ~ a 3-minute walk: an AC station that

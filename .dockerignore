@@ -7,6 +7,7 @@
 .env.*
 data/
 seed/
+account-backups/
 logs/
 literature/
 notes and concepts/
