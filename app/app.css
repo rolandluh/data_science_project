@@ -134,12 +134,6 @@
   margin-top: 4px;
 }
 
-.popover-ref {
-  margin-top: 8px;
-  font-size: 11px;
-  color: var(--text-3);
-}
-
 /* Tags */
 .tag-assumed,
 .tag-low,
@@ -426,7 +420,7 @@
   top: 12px;
   left: 12px;
   z-index: 1000;
-  width: 250px;
+  width: max-content; /* as narrow as the longest row, the switches stay in one column */
   padding: 8px 6px 6px;
   background: var(--surface-glass);
   border: 1px solid var(--border);
@@ -437,9 +431,11 @@
 
 .layer-card .eyebrow {
   padding: 0 8px 2px;
+  cursor: pointer;
 }
 
 .layer-row.compact {
+  gap: 8px;
   padding: 5px 8px;
 }
 
@@ -644,6 +640,13 @@
 
 .picks-block {
   margin-top: 14px;
+}
+
+.export-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
 }
 
 .picks-head {
@@ -882,16 +885,12 @@
     transition: transform var(--t) var(--ease);
   }
 
-  .layer-card {
-    width: 210px;
-  }
 }
 
 @media (max-width: 640px) {
   .layer-card {
     top: 8px;
     left: 8px;
-    width: 190px;
   }
 
   .mock-legend {
@@ -1362,7 +1361,7 @@
 /* Guide: moving pointer (pulsing circle, arrow) and its speech bubble */
 .tour-pointer,
 .tour-say {
-  --tour-glide: 650ms; /* GLIDE_MS in js/tour.js */
+  --tour-glide: 650ms; /* how long the pointer travels */
   position: fixed;
   top: 0;
   left: 0;

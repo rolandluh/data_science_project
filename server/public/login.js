@@ -25,6 +25,8 @@ function show(name) {
   byId("submit").textContent = submit;
   for (const field of ["name", "email", "password"]) byId(`${field}-row`).hidden = !fields.includes(field);
   byId("password-hint").hidden = !choosing;
+  byId("repeat-row").hidden = !choosing;
+  byId("repeat").value = "";
   byId("password").autocomplete = choosing ? "new-password" : "current-password";
   byId("switch-text").textContent = text;
   byId("switch").textContent = button;
@@ -39,6 +41,12 @@ function change(name) {
 
 byId("form").addEventListener("submit", (event) => {
   event.preventDefault();
+  // A new password is typed twice, so a typing mistake does not lock the person out
+  if (!byId("repeat-row").hidden && byId("repeat").value !== byId("password").value) {
+    showMessage("The two passwords are not the same.");
+    byId("repeat").focus();
+    return;
+  }
   const values = Object.fromEntries(VIEWS[view].fields.map((field) => [field, byId(field).value]));
   if (view === "login" && confirm) values.confirm = confirm;
   if (view === "reset") values.token = token;

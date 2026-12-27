@@ -180,7 +180,7 @@
 
       <footer class="sidebar-foot">
         <p id="account-links" hidden><a href="/login/privacy.html">Privacy</a><a id="account-link" href="/login/account.html">My account</a></p>
-        <p class="credit">DS500 · Marko - Arun - Roland</p>
+        <p class="credit">DS500 · Made with <span style="color:#dc2626" role="img" aria-label="love">&#9829;</span> by: Marko - Arun - Roland</p>
       </footer>
     </aside>
     <div id="scrim" class="scrim" hidden></div>
@@ -189,8 +189,8 @@
       <div id="map" tabindex="0" aria-label="Map of Baden-Württemberg with recommended sites"></div>
 
       <!-- Map layers -->
-      <section class="layer-card" aria-label="Map layers">
-        <p class="eyebrow">Layers</p>
+      <details class="layer-card" aria-label="Map layers">
+        <summary class="eyebrow">Layers</summary>
         <label class="layer-row compact" data-layer="candidates" for="layer-candidates">
           <span class="layer-text"><span class="layer-name">Candidates in area <button class="info" type="button" data-info="layer_candidates" aria-label="About candidates">i</button></span></span>
           <span class="switch"><input id="layer-candidates" type="checkbox" aria-label="Candidates in area"><span class="knob"></span></span>
@@ -212,7 +212,7 @@
           <span class="layer-text"><span class="layer-name">Existing stations <button class="info" type="button" data-info="layer_stations" aria-label="About existing stations">i</button></span></span>
           <span class="switch"><input id="layer-stations" type="checkbox" aria-label="Existing stations"><span class="knob"></span></span>
         </label>
-      </section>
+      </details>
 
       <div id="legend" class="legend mock-legend" aria-label="Legend"></div>
 
@@ -225,8 +225,8 @@
           <h2 id="welcome-title"></h2>
           <p id="welcome-text">How are you doing? Welcome! Here you find good places for new charging stations in Baden-Württemberg.</p>
           <div class="welcome-actions">
-            <button class="welcome-main" value="start" autofocus>Start exploring</button>
-            <button class="btn-ghost" value="guide">Show me around</button>
+            <button class="welcome-main" value="guide" autofocus>Start the guide</button>
+            <button class="btn-ghost" value="start">Dismiss</button>
           </div>
         </form>
       </dialog>
@@ -263,6 +263,9 @@
             </fieldset>
           </div>
           <p class="hint flush">Most profit per euro invested first. Click a site for details.</p>
+          <p class="export-row"><span class="hint-inline">Download all sites:</span>
+            <button class="btn-ghost small" type="button" data-export="xlsx">Excel</button>
+            <button class="btn-ghost small" type="button" data-export="csv">CSV</button></p>
           <div class="col-head">
             <span>#</span>
             <span>Lifetime profit <button class="info" type="button" data-info="lifetime_profit" aria-label="About lifetime profit">i</button></span>
@@ -286,7 +289,6 @@
       </button>
     </div>
     <div id="popover-body" class="popover-body"></div>
-    <p id="popover-ref" class="popover-ref"></p>
   </div>
 
   <!-- Shown instead of the app when data is missing -->

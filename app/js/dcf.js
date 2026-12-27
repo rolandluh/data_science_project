@@ -450,7 +450,7 @@ function writeWorkbook(ExcelJS, site, fin) {
 export const buildWorkbook = writeWorkbook; // for the check against Excel itself
 
 let library = null;
-function loadExcelJS() {
+export function loadExcelJS() {
   if (!library) {
     library = new Promise((resolve, reject) => {
       const script = document.createElement("script");

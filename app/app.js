@@ -8,6 +8,7 @@ import { loadJSON, toast } from "./js/status.js";
 import { initAccount } from "./js/account.js";
 import { initTour } from "./js/tour.js";
 import { downloadValuation } from "./js/dcf.js";
+import { downloadSites } from "./js/export.js";
 import { openValuation } from "./js/valuation.js";
 import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM, servedPerYear } from "./js/optimizer.js";
 
@@ -128,7 +129,6 @@ function openPopover(button) {
   byId("popover-body").innerHTML = entry.items
     ? `<ul>${entry.items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
     : `<p>${escapeHtml(entry.text)}</p>`;
-  byId("popover-ref").textContent = entry.ref ? `Reference: ${entry.ref}` : "";
   popover.hidden = false;
   const rect = button.getBoundingClientRect();
   const width = popover.offsetWidth;
@@ -186,7 +186,8 @@ const viewBounds = L.latLngBounds(
   [49.8 + VIEW_MARGIN_KM / 111, 10.5 + VIEW_MARGIN_KM / (111 * Math.cos((49.8 * Math.PI) / 180))],
 );
 const map = L.map("map", { preferCanvas: true, zoomControl: false, maxBounds: viewBounds, maxBoundsViscosity: 1 });
-const limitZoom = () => map.setMinZoom(map.getBoundsZoom(viewBounds)); // zoom at which the whole area just fits
+const MIN_ZOOM = 8; // the scale bar then reads 30 km
+const limitZoom = () => map.setMinZoom(Math.max(MIN_ZOOM, map.getBoundsZoom(viewBounds))); // at least the zoom at which the whole area just fits
 map.fitBounds(badenWuerttemberg);
 limitZoom();
 L.control.zoom({ position: "bottomright" }).addTo(map);
@@ -545,7 +546,7 @@ function initInputs() {
     byId(`spacing-${t}`).value = d.spacing_m[t];
     byId(`existing-${t}`).value = d.existing_spacing_m[t];
   });
-  byId("radius").value = "";
+  byId("radius").value = "5";
   byId("lowconf-km").value = D.candidates.meta.low_confidence_m / 1000;
   byId("place").value = "";
   document.querySelectorAll('input[name="area-mode"], input[name="charger"]').forEach((input) => { input.checked = false; });
@@ -557,6 +558,10 @@ function initInputs() {
     .forEach((input) => input.addEventListener(input.type === "radio" || input.type === "checkbox" ? "change" : "input", readInputs));
   document.querySelectorAll('input[name="area-mode"]').forEach((input) => input.addEventListener("change", () => {
     state.fitPending = true;
+    if (input.value === "kreis") byId("kreis-filter").focus(); // ready to type a Landkreis
+  }));
+  document.querySelectorAll('input[name="charger"]').forEach((input) => input.addEventListener("change", () => {
+    byId(input.value === "dc" ? "budget-DC" : "budget-AC").focus(); // the first budget field shown
   }));
   byId("place").addEventListener("change", (event) => {
     const text = event.target.value.trim();
@@ -1026,6 +1031,69 @@ document.addEventListener("click", (event) => {
   if (button.dataset.valuation) openValuation(valuationSite(Number(button.dataset.valuation)));
   else exportValuation(button);
 }, true);
+
+// All recommended sites of the chosen charger types, with what a decision on building them needs (js/export.js)
+function exportSites() {
+  const rows = [];
+  const totals = [];
+  activeTypes().forEach((type) => {
+    const { picks, budget, used } = results[type];
+    picks.forEach((pick, rank) => {
+      const row = C.rows[pick.i];
+      const lat = C.lat[pick.i];
+      const lon = C.lon[pick.i];
+      const reasons = lowReasons(pick.i);
+      const notes = [
+        ...reasons,
+        pick.sat ? "demand is capped, the site may be too small" : "",
+        state.maxPts[type] <= pick.points && pick.capped ? "maximum number of points reached" : "",
+        pick.override ? "number of points set by hand" : "",
+      ].filter(Boolean).join("; ");
+      rows.push({
+        type, rank: rank + 1, town: gemName(pick.i), kreis: kreisName(pick.i), parking: capital(parkingLabel(pick)),
+        points: pick.points, power: costFor(type).kw_per_point, investment: Math.round(pick.investment), npv: Math.round(pick.npv),
+        ratio: pick.ratio, payback: pick.payback, sales: Math.round(pick.sales), energyCost: Math.round(pick.energyCost),
+        running: Math.round(pick.running), kwh: Math.round(pick.kwhPerDay), hours: pick.hoursPerPoint, turnAway: pick.turnAway,
+        expansion: pick.expansionYear ? calendarYear(pick.expansionYear) : null, gridPoints: pick.gridPoints,
+        station: row[C.col.station_m] / 1000, residents: row[C.col.residents_1km], destinations: row[C.col.destinations_500m],
+        confidence: reasons.length ? "Low" : "Normal", notes, lat, lon,
+        map: `https://www.google.com/maps?q=${lat.toFixed(6)},${lon.toFixed(6)}`,
+      });
+    });
+    totals.push({ type, sites: picks.length, points: picks.reduce((sum, p) => sum + p.points, 0), budget, used: Math.round(used),
+      npv: Math.round(picks.reduce((sum, p) => sum + p.npv, 0)) });
+  });
+  const area = state.areaMode === "radius"
+    ? `${num(state.radiusKm, 1)} km around ${state.centerLabel || state.center.map((v) => v.toFixed(4)).join(", ")}`
+    : [...state.kreise].map((i) => D.candidates.kreise[i].name).join(", ");
+  const summary = {
+    facts: [["Date", new Date().toLocaleDateString("de-DE")], ["Area", area], ["Usage model trained", modelMeta.trained || "?"]],
+    totals,
+    notes: [
+      "Estimates, not a site survey: costs and prices from the project's cost table, usage from a usage model. Profit is before tax.",
+      "The usage data cover only part of the charging stations and favour large networks.",
+      "Parking permission, grid connection and land ownership are not checked.",
+    ],
+  };
+  return { rows, summary };
+}
+
+document.querySelectorAll("[data-export]").forEach((button) => button.addEventListener("click", async () => {
+  const { rows, summary } = exportSites();
+  if (!rows.length) {
+    toast("There are no recommended sites to download. Raise the budget or widen the area.", "info");
+    return;
+  }
+  button.disabled = true;
+  try {
+    toast(`${await downloadSites(button.dataset.export, rows, summary)} downloaded (${rows.length} sites).`, "info");
+  } catch (error) {
+    console.error("Site export failed", error);
+    toast(`The file could not be created: ${error.message}.`);
+  } finally {
+    button.disabled = false;
+  }
+}));
 
 // Popup: facts on the left, Google Street View on the right (same keyless embed as app/js/streetview.js)
 function popupContent(pick, rank) {
@@ -1518,7 +1586,7 @@ async function start() {
     await loadContext();
     applyLayers();
     run();
-    initTour({ state, map, missingInputs, activeTypes, setSidebar, setResults, fitArea, budgets: D.defaults.budget_eur });
+    initTour({ state, map, missingInputs, activeTypes, setSidebar, setResults, fitArea });
   } catch (error) {
     console.error("App failed to start", error);
     fatal(`The data could not be read (${escapeHtml(error.message)}). The files may be outdated or incomplete; regenerate them:`);
