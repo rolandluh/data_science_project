@@ -17,13 +17,10 @@ export const FINANCE = {
   usage: 1, // share of the predicted usage
   residual: 0, // value at the end of the lifetime, share of the investment
   depreciationYears: 10, // tax offices accept 6 to 10 years for public charging stations
-  solidarity: 0.055, // solidarity surcharge on corporate income tax
-  tradeBase: 0.035, // trade tax base rate (Steuermesszahl)
-  tradeMultiplier: 4, // municipal multiplier (Hebesatz) 400 %, own assumption: differs per municipality
+  // One flat tax rate on the profit of every year, own assumption (28 Dec 2026). By law (corporate income tax, solidarity
+  // surcharge, trade tax with an assumed multiplier of 400 %) it falls from 29.8 % in 2027 to 24.6 % from 2032. 0 = no tax
+  taxRate: 0.25,
 };
-// Corporate income tax rate per year (section 23 of the Corporate Income Tax Act)
-const CORPORATE_TAX = { 2027: 0.15, 2028: 0.14, 2029: 0.13, 2030: 0.12, 2031: 0.11 };
-export const corporateTax = (year) => (year <= 2027 ? 0.15 : CORPORATE_TAX[year] ?? 0.1);
 
 const EXCELJS = {
   src: "https://unpkg.com/exceljs@4.4.0/dist/exceljs.min.js", // MIT licence, loaded on the first download only
@@ -77,7 +74,7 @@ export function valuation(site, fin = FINANCE) {
   const residual = list((t) => (t === L ? inv * fin.residual : 0));
   const depreciation = list((t) => (t <= depreciationYears ? -inv / depreciationYears : 0));
   const profit = operating.map((x, t) => x + residual[t] + depreciation[t]);
-  const taxRate = list((t) => corporateTax(BASE_YEAR + t) * (1 + fin.solidarity) + fin.tradeBase * fin.tradeMultiplier);
+  const taxRate = list(() => fin.taxRate);
   const tax = profit.map((x, t) => -x * taxRate[t]);
   const invest = [-inv, ...Array(L).fill(0)];
   const flowBefore = invest.map((x, t) => x + operating[t] + residual[t]);
@@ -207,10 +204,8 @@ function writeInputs(sheet, site, fin) {
   section("Tax");
   add("depreciationYears", "Depreciation period", v.depreciationYears, NUMBER, "years", `Tax offices accept 6 to 10 years for public charging stations. At most the lifetime (${v.L} years).`,
     { type: "whole", operator: "between", showErrorMessage: true, errorTitle: "Check the value", error: `Enter whole years between 1 and ${v.L}.`, formulae: [1, v.L] });
-  add("solidarity", "Solidarity surcharge", fin.solidarity, PERCENT, "of corporate tax", "Law: 5.5% of corporate income tax.", share);
-  add("tradeBase", "Trade tax base rate", fin.tradeBase, PERCENT, "of profit", "Law: 3.5% (Steuermesszahl).", share);
-  add("tradeMultiplier", "Trade tax multiplier of the municipality", fin.tradeMultiplier, "0%", "", "Assumption: 400%. Look up the Hebesatz of the municipality.",
-    { ...share, error: "Enter a percentage between 200% and 1000%.", formulae: [2, 10] });
+  add("taxRate", "Tax on profit", fin.taxRate, PERCENT, "of profit", "Assumption: one flat rate for all years, 25% on the page. 0% = no tax. By law about 30% in 2027, falling to about 25% from 2032 (see Notes).",
+    { ...share, error: "Enter a percentage between 0% and 100%.", formulae: [0, 1] });
 
   sheet.columns = [{ width: 50 }, { width: 14 }, { width: 19 }, { width: 84 }];
   sheet.views = [{ state: "frozen", ySplit: 3, showGridLines: false }];
@@ -238,7 +233,6 @@ function writeWorkbook(ExcelJS, site, fin) {
   const lines = [ // [key, label, unit, format, values, formula(t), options]
     ["t", "Year of operation", "", "0", v.discount.map((_, t) => t), null],
     ["servedPage", "Served hours per day (page's model)", "hours", DECIMAL, [null, ...site.served], null, { input: true, from: 1 }],
-    ["corporate", "Corporate income tax rate", "", PERCENT, v.taxRate.map((_, t) => (t ? corporateTax(BASE_YEAR + t) : null)), null, { input: true, from: 1 }],
     [null, "Revenue"],
     ["served", "Served hours per day, all points", "hours", DECIMAL, v.served, (t, r) => `${col(t)}${r.servedPage}*${I.usage}`, { from: 1 }],
     ["perPoint", "Hours per point per day", "hours", DECIMAL, v.served.map((h) => h / site.points), (t, r) => `${col(t)}${r.served}/${I.points}`, { from: 1 }],
@@ -254,7 +248,7 @@ function writeWorkbook(ExcelJS, site, fin) {
     ["residual", "Value at the end of the lifetime", "€", EURO, v.residual, (t, r) => `IF(${col(t)}$${r.t}=${L},${I.investment}*${I.residual},0)`, { from: 1 }],
     ["depreciation", "Depreciation", "€", EURO, v.depreciation, (t, r) => `IF(${col(t)}$${r.t}<=MIN(${I.depreciationYears},${L}),-${I.investment}/MIN(${I.depreciationYears},${L}),0)`, { from: 1 }],
     ["profit", "Profit before tax", "€", EURO, v.profit, (t, r) => `${col(t)}${r.operating}+${col(t)}${r.residual}+${col(t)}${r.depreciation}`, { from: 1, top: true }],
-    ["taxRate", "Total tax rate", "", PERCENT, v.taxRate, (t, r) => `${col(t)}${r.corporate}*(1+${I.solidarity})+${I.tradeBase}*${I.tradeMultiplier}`, { from: 1 }],
+    ["taxRate", "Tax rate", "", PERCENT, v.taxRate, () => I.taxRate, { from: 1 }],
     ["tax", "Tax (a loss saves tax elsewhere in the company)", "€", EURO, v.tax, (t, r) => `-${col(t)}${r.profit}*${col(t)}${r.taxRate}`, { from: 1 }],
     [null, "Cash flow"],
     ["invest", "Investment", "€", EURO, v.invest, (t) => (t === 0 ? `-${I.investment}` : null)],
@@ -418,7 +412,7 @@ function writeWorkbook(ExcelJS, site, fin) {
       `Demand growth used: ${site.demandText || "the page's scenario for this site"}.`,
       `Prices and costs are entered in ${BASE_YEAR} money. The first year of operation (${BASE_YEAR + 1}) already includes one year of inflation and of the increases above it.`,
       "Money is without value-added tax. No loan is included: the value is for the whole site, not for an owner with debt.",
-      "Tax = corporate income tax with solidarity surcharge + trade tax. In a year with a loss, the tax is positive, because the operator can use the loss against other profits.",
+      "Tax = one flat rate on the profit after depreciation, the same in every year (assumption). By law it is corporate income tax, solidarity surcharge (5.5% of it) and trade tax (3.5% x the multiplier of the municipality): with a multiplier of 400%, 29.8% in 2027 falling to 24.6% from 2032. In a year with a loss, the tax is positive, because the operator can use the loss against other profits.",
       "The same discount rate is used before and after tax.",
     ]],
     ["Limits", [
@@ -431,7 +425,7 @@ function writeWorkbook(ExcelJS, site, fin) {
       "Prices, energy cost, running cost and investment: notes and concepts/charging_cost_table.md in the project.",
       "Structure compared with EVI-FAST, the free financial model for charging stations of the US National Laboratory of the Rockies: https://www.nlr.gov/transportation/evi-fast",
       "Depreciation of 6 to 10 years: IWW, AStW 06/2021, page 408 (agreed between federal and state tax authorities): https://www.iww.de/astw/sonstige-steuern/abschreibung-fuer-abnutzung-betriebliche-nutzungsdauer-von-ladeinfrastruktur-fuer-e-mobilitaet-f137903",
-      "Corporate income tax of 15% until 2027, falling by one point per year to 10% from 2032: https://www.gesetze-im-internet.de/kstg_1977/__23.html",
+      "Tax rates by law, for comparison with the flat rate: corporate income tax of 15% until 2027, falling by one point per year to 10% from 2032: https://www.gesetze-im-internet.de/kstg_1977/__23.html",
       "Inflation forecast: Deutsche Bundesbank, 18 December 2026: https://www.bundesbank.de/de/presse/pressemitteilungen/deutschland-prognose-der-bundesbank-deutsche-wirtschaft-im-aufschwung-1019294",
       "Discount rate of 10.9% for Fastned: Degroof Petercam, 3 July 2025: https://www.fastnedcharging.com/media/0rwfjvy4/20250703-degroof-petercam-fastned-gearing-up-for-a-growth-spurt.pdf",
     ]],

@@ -12,6 +12,7 @@ const SLIDERS = [
   ["priceGrowth", "Charging price increase above inflation", `Per year. At 0 % the price rises only with inflation (${FINANCE.inflation * 100} %). If you raise it, think about raising the energy cost too.`, -2, 10, 0.5],
   ["energyGrowth", "Energy cost increase above inflation", "Per year. At 0 % it rises only with inflation.", -2, 10, 0.5],
   ["runningGrowth", "Running cost increase above inflation", "Per year, for maintenance and service. At 0 % it rises only with inflation.", -2, 10, 0.5],
+  ["taxRate", "Tax on profit", "One flat rate for all years, our assumption. By law it is about 30 % in 2027 and about 25 % from 2032. At 0 % the result is the value before tax.", 0, 50, 1],
   ["rate", "Return you ask for per year", "Before inflation. A higher value makes the test stricter.", 0, 15, 0.5],
 ];
 
