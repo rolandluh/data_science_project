@@ -40,19 +40,28 @@ def test_value_before_tax_equals_the_page_with_the_default_increases(tmp_path, c
 
 def test_value_after_tax_by_hand(tmp_path):
     fin = {"priceGrowth": 0.01, "energyGrowth": 0.04, "runningGrowth": 0.03, "inflation": 0.02, "usage": 0.9, "residual": 0.1,
-           "depreciationYears": 6}
+           "depreciationYears": 6, "taxRate": 0.3}
     site, v = _run(tmp_path, "DC", fin)
     c, n = site["cost"], site["points"]
     inv = O.investment(n, c)
-    corporate = [0.15, 0.14, 0.13, 0.12, 0.11] + [0.10] * 5  # 2027 to 2036
     total = -inv
     for t in range(1, 11):
         kwh = site["served"][t - 1] * 0.9 * 365 * c["delivered_kw"]
         cash = kwh * (c["price"] * (1.02 * 1.01) ** t - c["energy"] * (1.02 * 1.04) ** t) - n * c["running_eur"] * (1.02 * 1.03) ** t + (0.1 * inv if t == 10 else 0)
-        rate = corporate[t - 1] * 1.055 + 0.035 * 4
-        tax = rate * (cash - (inv / 6 if t <= 6 else 0))
+        tax = 0.3 * (cash - (inv / 6 if t <= 6 else 0))
         total += (cash - tax) / (1.04 * 1.02) ** t
     assert v["npvAfter"] == pytest.approx(total, rel=1e-9)
+
+
+@pytest.mark.parametrize("cls", ["AC", "DC"])
+def test_flat_tax_starts_at_25_percent_and_zero_gives_the_page(tmp_path, cls):
+    """The tax changes only the value after tax; without tax both values are the lifetime profit of the page."""
+    site, start = _run(tmp_path, cls)
+    without = _run(tmp_path, cls, {"taxRate": 0})[1]
+    assert start["taxRate"][1:] == [0.25] * 10
+    assert start["npvBefore"] == without["npvBefore"] == pytest.approx(_page_npv(site), rel=1e-9)
+    assert without["npvAfter"] == pytest.approx(_page_npv(site), rel=1e-9)
+    assert start["npvAfter"] < without["npvAfter"]
 
 
 def test_rate_of_return_and_break_even_values_give_zero(tmp_path):

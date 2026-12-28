@@ -149,7 +149,88 @@
     left: 8px;
     width: auto;
     max-height: 45%;
+    padding: 6px 10px;
     overflow-y: auto;
+    font-size: 11px;
+  }
+
+  /* Both boxes stay small, so the recommended sites are visible between them: two switches per row, the legend in lines */
+  .layer-card {
+    padding: 4px 6px;
+  }
+
+  .layer-card > summary {
+    display: none; /* the tab already says "Layers" */
+  }
+
+  .layer-card .layer-row.compact {
+    display: inline-flex;
+    width: 46%;
+    min-height: 40px;
+    gap: 4px;
+    padding: 0 4px;
+  }
+
+  .layer-card .layer-row.compact:is([data-layer="candidates"], [data-layer="overused"]) {
+    width: 52%; /* the two longer names */
+  }
+
+  .layer-row.compact .layer-name {
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  .usage-type {
+    margin: 0 6px 4px;
+  }
+
+  .usage-type.segmented span {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+
+  .legend-more {
+    display: none;
+  }
+
+  .mock-legend .legend-block {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 10px;
+  }
+
+  .mock-legend .legend-block + .legend-block {
+    margin-top: 3px;
+    padding-top: 3px;
+  }
+
+  .mock-legend p {
+    margin: 0;
+  }
+
+  .mock-legend ul {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 12px;
+    margin: 0;
+  }
+
+  .mock-legend .legend-marker,
+  .mock-legend .legend-pts,
+  .mock-legend .swatch {
+    margin-right: 5px;
+    margin-left: 0;
+  }
+
+  .mock-legend .ramp {
+    flex: 1 0 100%;
+    height: 8px;
+    margin-top: 3px;
+  }
+
+  .mock-legend .ramp-ends {
+    flex: 1 0 100%;
   }
 
   .layers-open .leaflet-bottom {
@@ -249,5 +330,18 @@
     width: 40px !important;
     height: 40px !important;
     line-height: 40px !important;
+  }
+}
+
+@media (max-width: 380px) {
+  .layer-row.compact .layer-name {
+    font-size: 11px; /* name, info button and switch fit next to each other */
+  }
+}
+
+@media (max-width: 350px) {
+  .layer-card .layer-row.compact:is([data-layer]) {
+    width: 100%; /* very small phones: one switch per row */
+    min-height: 34px;
   }
 }

@@ -221,14 +221,20 @@ def test_never_picks_unprofitable_and_handles_an_empty_area():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
-@pytest.mark.parametrize("rate", [-0.05, 0.0, 0.02, 0.2])
+@pytest.mark.parametrize("rate", [-0.05, 0.0, 0.02, 0.2, None])
 def test_served_hours_of_the_valuation_window_match_python(rate):
-    """Demand growth slider: same served hours as the Erlang curves of optimize.py, never above 24 h per point."""
+    """Demand growth slider: same served hours as the Erlang curves of optimize.py, never above 24 h per point. The page's
+    scenario (here uneven growth) is tilted to the chosen average; its own average (None) changes nothing."""
+    path = np.array([1.1, 1.15, 1.2, 1.25, 1.35, 1.45, 1.55, 1.65, 1.75, 1.75])
+    average = path[-1] ** (1 / 10) - 1
+    own = rate is None
+    rate = float(average) if own else rate
     code = ("import { servedPerYear } from './app/js/optimizer.js';"
             f"const slots = {json.dumps({k: list(map(float, v)) for k, v in SLOTS.items()})};"
-            f"process.stdout.write(JSON.stringify(servedPerYear(9, 2, 10, {rate}, slots)));")
+            f"process.stdout.write(JSON.stringify(servedPerYear(9, 2, {path.tolist()}, {rate}, slots)));")
     js = json.loads(subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, check=True).stdout)
-    growth = (1 + rate) ** np.arange(1, 11)
+    growth = path if own else path * ((1 + rate) / (1 + average)) ** np.arange(1, 11)
+    assert growth[-1] == pytest.approx((1 + rate) ** 10)
     assert js == pytest.approx(list(O.served_curves([9.0], growth, SLOTS, 2)[0, :, 2]), rel=1e-9)
     assert max(js) <= 48
 
