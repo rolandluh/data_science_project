@@ -460,6 +460,10 @@
   display: none;
 }
 
+.legend li .legend-more {
+  white-space: pre; /* keeps the space in front of it inside the flex row */
+}
+
 /* Pick marker: rank in the circle, number of charging points in the badge */
 .pick-marker {
   position: relative;

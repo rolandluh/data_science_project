@@ -83,10 +83,23 @@ function markTab() {
   });
 }
 function setLayers(open) {
+  const siteOpen = document.querySelector(".map-wrap").classList.contains("popup-open");
   if (open) map.closePopup(); // an open site hides the layer card (app.css)
   if (open) document.querySelector(".layer-card").open = true; // the Layers tab of phones shows the switches at once
   document.body.classList.toggle("layers-open", open);
   markTab();
+  if (open && phone.matches) showSitesBesideLayers(siteOpen);
+}
+// Phones: the layers are read together with the recommended sites. Coming from a single site, or when no site lies between
+// the layer card and the legend, the map goes back to the whole area; otherwise it stays where the user moved it
+function showSitesBesideLayers(siteOpen) {
+  const box = byId("map").getBoundingClientRect();
+  const legend = byId("legend");
+  const top = document.querySelector(".layer-card").getBoundingClientRect().bottom - box.top;
+  const bottom = legend.offsetHeight ? box.bottom - legend.getBoundingClientRect().top : 0;
+  const free = L.bounds([0, top], [box.width, box.height - bottom]);
+  const visible = [...markers.values()].some((marker) => free.contains(map.latLngToContainerPoint(marker.getLatLng())));
+  if (siteOpen || (markers.size && !visible)) fitArea({ paddingTopLeft: [20, top + 14], paddingBottomRight: [20, bottom + 14] });
 }
 function showTab(view) {
   setSidebar(view === "sidebar-open");
@@ -687,14 +700,14 @@ function styleKreise() {
 const calmMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const flight = () => (calmMotion.matches ? { animate: false } : { duration: 0.6 });
 
-function fitArea() {
+function fitArea(room = { padding: [30, 30] }) {
   if (state.areaMode === "radius" && state.center) {
-    if (state.radiusKm > 0) map.flyToBounds(L.latLng(state.center).toBounds(state.radiusKm * 2000), { padding: [30, 30], ...flight() });
+    if (state.radiusKm > 0) map.flyToBounds(L.latLng(state.center).toBounds(state.radiusKm * 2000), { ...room, ...flight() });
     else map.flyTo(state.center, Math.max(map.getZoom(), 11), flight());
   } else if (state.areaMode === "kreis" && state.kreise.size && kreiseLayer) {
     const bounds = L.latLngBounds([]);
     kreiseLayer.eachLayer((layer) => state.kreise.has(layer.feature.properties.index) && bounds.extend(layer.getBounds()));
-    if (bounds.isValid()) map.flyToBounds(bounds, { padding: [30, 30], ...flight() });
+    if (bounds.isValid()) map.flyToBounds(bounds, { ...room, ...flight() });
   }
 }
 
@@ -1538,15 +1551,15 @@ function renderLegend() {
     const has = (type) => picks.some((p) => p.type === type);
     const example = has("AC") || !picks.length ? "ac" : "dc";
     blocks.push(`<div class="legend-block"><p class="legend-title">Recommended sites</p><ul>
-      ${has("AC") ? '<li><span class="pick-marker ac legend-marker">1</span>AC site (number = rank)</li>' : ""}
-      ${has("DC") ? '<li><span class="pick-marker dc legend-marker">1</span>DC site (number = rank)</li>' : ""}
-      ${picks.length ? '<li><span class="pick-pts legend-pts">4</span>Charging points at the site</li>' : ""}
-      ${picks.some((p) => p.low) ? `<li><span class="pick-marker ${example} low legend-marker">1</span>Low confidence (dashed outline)</li>` : ""}
+      ${has("AC") ? '<li><span class="pick-marker ac legend-marker">1</span>AC site<span class="legend-more"> (number = rank)</span></li>' : ""}
+      ${has("DC") ? '<li><span class="pick-marker dc legend-marker">1</span>DC site<span class="legend-more"> (number = rank)</span></li>' : ""}
+      ${picks.length ? '<li><span class="pick-pts legend-pts">4</span>Charging points<span class="legend-more"> at the site</span></li>' : ""}
+      ${picks.some((p) => p.low) ? `<li><span class="pick-marker ${example} low legend-marker">1</span>Low confidence<span class="legend-more"> (dashed outline)</span></li>` : ""}
       ${near.length ? `<li><span class="near-marker ${near[0].type.toLowerCase()} legend-marker">?</span>Close to profitable, not recommended</li>` : ""}</ul></div>`);
   }
   if (byId("layer-usage").checked) {
     blocks.push(`<div class="legend-block"><p class="legend-title">Expected usage, typical ${radioValue("usage-type") === "occ_dc" ? "DC" : "AC"} station</p>
-      <p class="legend-sub">Hours per point per day, surface parking, no fee</p>
+      <p class="legend-sub">Hours per point per day<span class="legend-more">, surface parking, no fee</span></p>
       <div class="ramp">${USAGE_COLORS.map((c) => `<span style="background:${c}"></span>`).join("")}</div>
       <div class="ramp-ends"><span>&lt; ${USAGE_BREAKS[0]} h</span><span>≥ ${USAGE_BREAKS[USAGE_BREAKS.length - 1]} h</span></div></div>`);
   }
@@ -1557,7 +1570,7 @@ function renderLegend() {
       `<li><span class="swatch dot" style="background:var(--${type.toLowerCase()})"></span>${type} candidate</li>`).join("")}</ul>` : ""}</div>`);
   }
   if (byId("layer-overused").checked) {
-    blocks.push('<div class="legend-block"><ul><li><span class="swatch dot" style="background:#dc2626"></span>Overused station (usage data)</li></ul></div>');
+    blocks.push('<div class="legend-block"><ul><li><span class="swatch dot" style="background:#dc2626"></span>Overused station<span class="legend-more"> (usage data)</span></li></ul></div>');
   }
   if (byId("layer-stations").checked) {
     blocks.push(`<div class="legend-block"><ul><li><span class="swatch dot" style="background:#cbd5e1"></span>Register station, AC</li>
