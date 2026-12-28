@@ -6,7 +6,7 @@ import { escapeHtml, num } from "./util.js";
 
 // [key, label, note, minimum, maximum, step] in percent; "demand" changes the served hours, "rate" the cost settings, the
 // others FINANCE. layout() writes the default value in front of the note
-const SLIDERS = [
+export const SLIDERS = [
   ["usage", "Share of predicted usage", "That is what the model predicts.", 40, 150, 5],
   ["demand", "Demand growth per year", "That is the average of the page's scenario for this site. Cars that find no free point are not counted.", -5, 20, 0.1],
   ["priceGrowth", "Charging price increase above inflation", `Per year. At 0 % the price rises only with inflation (${FINANCE.inflation * 100} %). If you raise it, think about raising the energy cost too.`, -2, 10, 0.5],
@@ -19,9 +19,9 @@ const SLIDERS = [
 // The verdict says "only just" when a drop in usage of less than this share would turn the site into a loss (own choice)
 const THIN_MARGIN = 0.2;
 
-const euro = (value) => `${Math.round(value) < 0 ? "−" : ""}€${num(Math.abs(Math.round(value)))}`;
+export const euro = (value) => `${Math.round(value) < 0 ? "−" : ""}€${num(Math.abs(Math.round(value)))}`;
 const axisEuro = (value, thousands) => (thousands && value ? `${value < 0 ? "−" : ""}€${num(Math.abs(value) / 1000, Math.abs(value) % 1000 ? 1 : 0)}k` : euro(value));
-const percent = (share, digits = 1) => `${share < 0 ? "−" : ""}${num(Math.abs(share) * 100, digits)} %`;
+export const percent = (share, digits = 1) => `${share < 0 ? "−" : ""}${num(Math.abs(share) * 100, digits)} %`;
 const yearName = (t) => String(BASE_YEAR + t);
 
 // The site with the slider values: { site, fin } for valuation() and the Excel file. changes: { key: percent }
@@ -50,8 +50,8 @@ export function axisTicks(low, high, count = 4) {
   return ticks;
 }
 
-const HEIGHT = 168;
-const MARGIN = { left: 54, right: 8, top: 10, bottom: 22 };
+export const HEIGHT = 168;
+export const MARGIN = { left: 54, right: 8, top: 10, bottom: 22 };
 
 // Shared frame of both charts: one band per year (year 0 = building), so the years line up below each other
 function frame(width, years, low, high) {
@@ -75,7 +75,7 @@ function column(x, width, yTop, yBase, className) {
   return `<path class="${className}" d="M${x} ${yBase}v${-(h - r)}q0 ${-r} ${r} ${-r}h${width - 2 * r}q${r} 0 ${r} ${r}v${h - r}z"/>`;
 }
 
-function yearlyChart(v, width, marked) {
+export function yearlyChart(v, width, marked) {
   const costs = v.energy.map((e, t) => -e - v.running[t]);
   const f = frame(width, v.L, 0, Math.max(...v.revenue, ...costs, 1));
   const w = Math.max(2, Math.min(16, (f.band - 6) / 2));
@@ -86,7 +86,7 @@ function yearlyChart(v, width, marked) {
   return f.svg + marks;
 }
 
-function balanceChart(v, width, marked) {
+export function balanceChart(v, width, marked) {
   const f = frame(width, v.L, Math.min(...v.cumulative), Math.max(...v.cumulative));
   const points = v.cumulative.map((value, t) => `${f.x(t)},${f.y(value)}`).join(" ");
   let svg = `${f.svg}<line class="val-cross" x1="${f.x(marked)}" x2="${f.x(marked)}" y1="${MARGIN.top}" y2="${HEIGHT - MARGIN.bottom}"/>
@@ -214,14 +214,14 @@ function update() {
 }
 
 // All years with a total row. The last column repeats "before tax" in today's money: its total is the lifetime profit
-function yearTable(v) {
+export function yearTable(v) {
   const total = (values) => euro(values.reduce((a, b) => a + b, 0));
   const costs = v.energy.map((x, t) => v.invest[t] + x + v.running[t]);
   const head = ["Year", "Revenue", "Costs", "Before tax", "Tax", "After tax", "Money back so far", "Before tax, in today's money"];
   const rows = v.flowAfter.map((flow, t) => `<tr><th scope="row">${t ? yearName(t) : `${yearName(0)} (building)`}</th><td>${t ? euro(v.revenue[t]) : ""}</td><td>${euro(costs[t])}</td><td>${euro(v.flowBefore[t])}</td><td>${t ? euro(v.tax[t]) : ""}</td><td>${euro(flow)}</td><td>${euro(v.cumulative[t])}</td><td>${euro(v.valueBefore[t])}</td></tr>`);
   return `<table><thead><tr>${head.map((name) => `<th scope="col">${name}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody>
     <tfoot><tr><th scope="row">Total</th><td>${total(v.revenue)}</td><td>${total(costs)}</td><td>${total(v.flowBefore)}</td><td>${total(v.tax)}</td><td>${total(v.flowAfter)}</td><td></td><td>${total(v.valueBefore)}</td></tr></tfoot></table>
-    <p class="hint">In today's money: every later year counts ${percent(v.rate)} less, because of inflation and the return you ask for. A positive tax means a loss that saves the operator tax on other profits.</p>`;
+    <p class="hint">In today's money: every later year counts ${v.rate === null ? "" : `${percent(v.rate)} `}less, because of inflation and the return you ask for. A positive tax means a loss that saves the operator tax on other profits.</p>`;
 }
 
 export function openValuation(site) {

@@ -9,6 +9,7 @@ import { errorHandler, notFound } from "./middleware/error.middleware.js";
 import { rateLimit } from "./middleware/rateLimit.middleware.js";
 import { authRoutes } from "./routes/auth.routes.js";
 import { pageRoutes } from "./routes/pages.routes.js";
+import { savedRoutes } from "./routes/saved.routes.js";
 
 // The map tiles need the site's address (Referer), and the pages embed Google Street View
 const common = { referrerPolicy: { policy: "strict-origin-when-cross-origin" } };
@@ -32,6 +33,7 @@ export function createApp({ config, db, google = null, mailer = null, arcjet = n
     res.status(ok ? 200 : 503).json({ status: ok ? "ok" : "database error", uptimeSeconds: Math.round(process.uptime()) });
   });
   app.use(rateLimit(LIMITS.pages));
+  app.use("/auth/saved", savedRoutes({ config, db }));
   app.use("/auth", authRoutes({ config, db, google, mailer, protect: botProtection(arcjet) }));
   app.use(pageRoutes({ config, db }));
   app.use(notFound);

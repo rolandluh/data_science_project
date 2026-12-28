@@ -7,12 +7,15 @@ import { byId, escapeHtml, num, classIndex, storage } from "./js/util.js";
 import { loadJSON, toast } from "./js/status.js";
 import { initAccount } from "./js/account.js";
 import { initTour } from "./js/tour.js";
+import { initChat } from "./js/chat.js";
 import { downloadValuation } from "./js/dcf.js";
 import { downloadSites } from "./js/export.js";
 import { openValuation } from "./js/valuation.js";
+import { findSaved, initSaved, relinkSaved, savedSites, toggleSaved, updateSaved } from "./js/savedSites.js";
+import { openMySites, refreshMySites } from "./js/mySites.js";
 import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM, servedPerYear } from "./js/optimizer.js";
 
-initAccount(); // greeting and log-out button, without waiting for the data
+const account = initAccount(); // greeting and log-out button, without waiting for the data
 
 const DATA = "../data/processed/app/";
 const DATA_VERSION = 5; // must match APP_DATA_VERSION in src/app_data.py
@@ -625,7 +628,9 @@ function initInputs() {
     readInputs();
   });
   byId("override-reset").addEventListener("click", () => {
+    const ids = [...state.overrides.keys()];
     state.overrides.clear();
+    ids.forEach(keepSavedPoints);
     schedule();
   });
   ["layer-candidates", "layer-usage", "layer-overused", "layer-stations"].forEach((id) => byId(id).addEventListener("change", applyLayers));
@@ -936,6 +941,7 @@ function placeLabel(pick) {
 
 function nearNote(pick) {
   if (!pick.near) return "";
+  if (!ready) return `<p class="near-note">Lifetime profit ${euro(pick.npv)}. Choose area, charger type and budget to see whether it is proposed.</p>`;
   if (pick.npv > 0) {
     return `<p class="near-note">Not proposed although profitable (lifetime profit ${euro(pick.npv)}): the spacing rule or the budget left no room for it.</p>`;
   }
@@ -1006,6 +1012,7 @@ function pickInfoHtml(pick) {
       ${infoButton("points")}</span></div>
     <p class="dcf-row"><button class="btn-ghost small strong" type="button" data-valuation="${pick.id}">Show valuation</button>
       <button class="btn-ghost small" type="button" data-dcf="${pick.id}">Excel</button>
+      ${saveButton(pick.i, true)}
       ${infoButton("dcf")}</p>
     <dl class="pick-facts">
       <dt>Lifetime profit ${infoButton("lifetime_profit")}</dt><dd><b>${euro(pick.npv)}</b> <span class="hint-inline">over ${pick.years} years, in today's money</span></dd>
@@ -1034,10 +1041,10 @@ function pickInfoHtml(pick) {
 }
 
 // What the valuation (js/dcf.js) needs to know about one site: current cost settings, demand growth and points
-function valuationSite(id) {
+function valuationSite(id, overrides = state.overrides) {
   const i = C.byId.get(id);
   const type = TYPES[C.type[i]];
-  const s = settingsFor(type, 0);
+  const s = { ...settingsFor(type, 0), overrides, ...(overrides !== state.overrides && { cache: new Map() }) };
   const pick = candidateEntry(i, type, s);
   const e = curvesFor(candidateInput(i), s);
   const served = Array.from({ length: pick.years }, (_, t) => e.curves[t * (e.nTop + 1) + pick.points]);
@@ -1069,6 +1076,98 @@ document.addEventListener("click", (event) => {
   event.stopPropagation();
   if (button.dataset.valuation) openValuation(valuationSite(Number(button.dataset.valuation)));
   else exportValuation(button);
+}, true);
+
+// ---------------------------------------------------------------------------
+// Saved sites (js/savedSites.js) and the window "My sites" (js/mySites.js)
+// ---------------------------------------------------------------------------
+const RELINK_M = 50; // after a data update a saved site is the nearest candidate of its type within this distance
+
+const savedItem = (i) => ({ id: C.rows[i][C.col.id], lat: C.lat[i], lon: C.lon[i], type: TYPES[C.type[i]] });
+
+function saveButton(i, withText = false) {
+  const saved = Boolean(findSaved(savedItem(i)));
+  return `<button class="${withText ? "btn-ghost small" : ""} save-btn" type="button" data-save="${i}" aria-pressed="${saved}" title="${saved ? "Remove from my sites" : "Save to my sites"}"${withText ? "" : ' aria-label="Save to my sites"'}>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21Z"/></svg>${withText ? `<span>${saved ? "Saved" : "Save"}</span>` : ""}</button>`;
+}
+
+// Row of the saved site in the current data, or null
+function savedRow(site) {
+  const same = (i) => i !== undefined && TYPES[C.type[i]] === site.type && C.lat[i] === site.lat && C.lon[i] === site.lon;
+  const known = C.byId.get(site.id);
+  if (same(known)) return known;
+  const type = TYPES.indexOf(site.type);
+  let best = null;
+  let nearest = RELINK_M;
+  for (let i = 0; i < C.n; i++) {
+    if (C.type[i] !== type || Math.abs(C.lat[i] - site.lat) > 0.001) continue;
+    const metres = distanceM(site.lat, site.lon, C.lat[i], C.lon[i]);
+    if (metres < nearest) { best = i; nearest = metres; }
+  }
+  return best;
+}
+
+function savedChanged() {
+  relinkSaved((site) => {
+    const i = savedRow(site);
+    return i === null ? {} : savedItem(i);
+  });
+  const count = savedSites().length;
+  for (const id of ["my-sites-count", "my-sites-badge"]) byId(id).textContent = count || "";
+  for (const id of ["my-sites", "my-sites-tab"]) byId(id).setAttribute("aria-label", `My sites, ${count} saved`);
+  document.querySelectorAll("[data-save]").forEach((button) => {
+    const saved = Boolean(findSaved(savedItem(Number(button.dataset.save))));
+    button.setAttribute("aria-pressed", String(saved));
+    button.title = saved ? "Remove from my sites" : "Save to my sites";
+    const text = button.querySelector("span");
+    if (text) text.textContent = saved ? "Saved" : "Save";
+  });
+  refreshMySites();
+}
+
+// A number of points changed in the result list also holds for the saved site
+function keepSavedPoints(id) {
+  updateSaved(savedItem(C.byId.get(id)), { points: state.overrides.get(id) ?? null });
+}
+
+function savedValuation(site) {
+  const i = savedRow(site);
+  if (i === null) return null;
+  const id = C.rows[i][C.col.id];
+  return valuationSite(id, new Map(site.points ? [[id, site.points]] : []));
+}
+
+function showSaved(site) {
+  const i = savedRow(site);
+  if (i === null) return;
+  if (phone.matches) showTab("");
+  map.flyTo([C.lat[i], C.lon[i]], Math.max(map.getZoom(), 16), flight());
+  setTimeout(() => openCandidate(i), calmMotion.matches ? 0 : 650);
+}
+
+async function startSaved() {
+  const user = await account;
+  await initSaved(user, savedChanged);
+  const open = () => openMySites({
+    siteOf: savedValuation, show: showSaved, remove: toggleSaved, spacing: state.spacing, login: Boolean(user), baseYear: BASE_YEAR,
+    facts: () => [`Usage model trained ${modelMeta.trained || "?"}. Cost settings: those of the page when you downloaded the file.`],
+  });
+  for (const id of ["my-sites", "my-sites-tab"]) { // the second one is in the tab bar of phones
+    byId(id).hidden = false;
+    byId(id).addEventListener("click", open);
+  }
+}
+
+// Capture: a click on the bookmark must not open or close the list row or reach the map
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-save]");
+  if (!button) return;
+  event.stopPropagation();
+  const item = savedItem(Number(button.dataset.save));
+  const before = savedSites().length;
+  if (toggleSaved({ ...item, points: state.overrides.get(item.id) ?? null, on: true })) {
+    if (before === 0) toast('Saved. Open "My sites" to see all your sites together.', "info");
+  }
 }, true);
 
 // All recommended sites of the chosen charger types, with what a decision on building them needs (js/export.js)
@@ -1244,6 +1343,14 @@ function removedNote() {
     <button class="btn-ghost small" type="button" data-undo="${id}" data-before="${before ?? ""}">Undo</button></li>`;
 }
 
+function whyEmpty(type) {
+  const res = results[type];
+  return !res || !activeTypes().includes(type) ? `${type} is not selected.` :
+    res.inArea === 0 ? `There are no ${type} candidates in this area. Try a larger area.` :
+      res.profitable === 0 ? "No site in this area is profitable with these prices and costs. Try a larger area, or change prices and costs under Budget, Detailed." :
+        `The cheapest profitable ${type} site needs ${euro(res.cheapest)}, the budget is ${euro(res.budget)}. Raise the budget.`;
+}
+
 function renderResultLists() {
   if (!ready) {
     byId("picks").innerHTML = "";
@@ -1279,11 +1386,7 @@ function renderResultLists() {
   const list = byId("picks");
   renderNear(res);
   if (!res || !res.picks.length) {
-    const why = !res || !activeTypes().includes(state.tab) ? `${state.tab} is not selected.` :
-      res.inArea === 0 ? `There are no ${state.tab} candidates in this area. Try a larger area.` :
-        res.profitable === 0 ? "No site in this area is profitable with these prices and costs. Try a larger area, or change prices and costs under Budget, Detailed." :
-          `The cheapest profitable ${state.tab} site needs ${euro(res.cheapest)}, the budget is ${euro(res.budget)}. Raise the budget.`;
-    list.innerHTML = `${removedNote()}<li class="picks-empty">No recommended sites. ${why}</li>`;
+    list.innerHTML = `${removedNote()}<li class="picks-empty">No recommended sites. ${whyEmpty(state.tab)}</li>`;
     return;
   }
   const more = res.picks.length - RANKED_LIMIT;
@@ -1291,6 +1394,7 @@ function renderResultLists() {
     <li class="pick ${pick.type.toLowerCase()}${state.active === pick.id ? " is-active" : ""}" data-id="${pick.id}">
       <div class="pick-main" role="button" tabindex="0" aria-expanded="${state.active === pick.id}">
         <span class="pick-rank">${rank + 1}</span>
+        ${saveButton(pick.i)}
         <span class="pick-what">
           <span class="pick-value"><span class="pick-hours">${euro(pick.npv)}</span>
           ${pick.low ? '<span class="tag-low" title="Low confidence">low conf.</span>' : ""}</span>
@@ -1349,12 +1453,13 @@ byId("picks").addEventListener("click", (event) => {
     const id = Number(undo.dataset.undo);
     if (undo.dataset.before) state.overrides.set(id, Number(undo.dataset.before));
     else state.overrides.delete(id);
+    keepSavedPoints(id);
     state.edited = null;
     state.active = id;
     schedule();
     return;
   }
-  if (event.target.closest("input, [data-info], .pick-detail")) return; // a click inside the details keeps them open
+  if (event.target.closest("input, [data-info], [data-save], .pick-detail")) return; // a click inside the details keeps them open
   const item = event.target.closest(".pick");
   if (item) selectPick(Number(item.dataset.id), true);
 });
@@ -1372,6 +1477,7 @@ byId("picks").addEventListener("change", (event) => {
   state.edited = { id, before: state.overrides.get(id) };
   if (Number.isFinite(value) && value >= 1) state.overrides.set(id, Math.min(value, 40));
   else state.overrides.delete(id);
+  keepSavedPoints(id);
   state.active = id;
   schedule();
 });
@@ -1617,6 +1723,111 @@ function loadContext() {
 }
 
 // ---------------------------------------------------------------------------
+// Chat (js/chat.js): reads and fills in the same inputs as the user
+// ---------------------------------------------------------------------------
+const MAP_POINT = "the marked point"; // the centre after a click on the map has no town name
+
+function chatCurrent() {
+  if (!ready) return null;
+  const radius = state.areaMode === "radius";
+  return {
+    place: radius ? state.centerLabel || MAP_POINT : null,
+    radius: radius ? state.radiusKm : null,
+    kreise: radius ? [] : [...state.kreise],
+    charger: state.charger,
+    budget: { ...state.budget },
+  };
+}
+
+// Name of an area in a sentence
+function chatArea(area) {
+  if (area.kreise.length === D.candidates.kreise.length) return "in all of Baden-Württemberg";
+  if (area.kreise.length) return `in ${area.kreise.map((i) => `${D.candidates.kreise[i].name} (${D.candidates.kreise[i].type})`).join(" and ")}`;
+  return `within ${num(area.radius, area.radius % 1 ? 1 : 0)} km of ${area.place}`;
+}
+
+// The numbers of the optimizer that js/results.js needs for its answers
+function chatResult(found = results, area = chatCurrent()) {
+  if (!area) return [];
+  return activeTypes().map((type) => {
+    const { budget, used, inArea, profitable, cheapest, skippedSpacing, skippedBudget, nearExisting, picks } = found[type];
+    return { type, area: chatArea(area), budget, used, inArea, profitable, cheapest, skippedSpacing, skippedBudget, nearExisting,
+      sites: picks.map((pick, k) => ({ id: pick.id, rank: k + 1, where: placeLabel(pick), npv: pick.npv, investment: pick.investment, points: pick.points,
+        payback: pick.payback, years: pick.years, hours: pick.hoursPerPoint, residents: C.rows[pick.i][C.col.residents_1km],
+        destinations: C.rows[pick.i][C.col.destinations_500m], stationKm: C.rows[pick.i][C.col.station_m] / 1000, kwh: pick.kwhPerDay, low: lowReasons(pick.i) })) };
+  });
+}
+
+// The result for other settings, without changing the page (to compare two towns)
+function chatPreview(wanted) {
+  const before = { ...state };
+  const place = places.get(wanted.place.toLowerCase());
+  try {
+    Object.assign(state, { areaMode: "radius", center: place ? place.latlng : state.center, radiusKm: wanted.radius, charger: wanted.charger, budget: { ...wanted.budget } });
+    return chatResult({ AC: optimize("AC", areaFilter()), DC: optimize("DC", areaFilter()) }, { ...wanted, kreise: [] });
+  } finally {
+    Object.assign(state, before);
+  }
+}
+
+// Bookmarks sites of the current result; returns how many are new
+function chatSave(ids) {
+  return ids.filter((id) => {
+    const item = savedItem(C.byId.get(id));
+    return !findSaved(item) && toggleSaved({ ...item, points: state.overrides.get(id) ?? null, on: true });
+  }).length;
+}
+
+function chatApply(wanted) {
+  const choose = (name, value) => { document.querySelector(`input[name="${name}"][value="${value}"]`).checked = true; };
+  choose("charger", wanted.charger);
+  choose("area-mode", wanted.kreise.length ? "kreis" : "radius");
+  if (wanted.kreise.length) {
+    state.kreise = new Set(wanted.kreise);
+    kreiseChanged();
+  } else {
+    byId("radius").value = wanted.radius;
+    if (wanted.place !== MAP_POINT) {
+      const place = places.get(wanted.place.toLowerCase());
+      setCenter(place.latlng, place.label);
+    }
+  }
+  readInputs();
+  activeTypes().forEach((type) => {
+    byId(`budget-${type}`).value = Math.round(wanted.budget[type]);
+  });
+  readInputs();
+  state.active = null;
+  state.fitPending = true;
+  if (phone.matches) showTab("");
+  clearTimeout(timer);
+  run(); // now, not after the usual short delay: the answer needs the result
+
+  const area = chatArea(wanted);
+  return activeTypes().map((type) => {
+    const res = results[type];
+    const profit = res.picks.reduce((sum, pick) => sum + pick.npv, 0);
+    return {
+      type,
+      text: res.picks.length
+        ? `${type}: ${num(res.picks.length)} recommended site${res.picks.length === 1 ? "" : "s"} ${area}. Investment: ${euro(res.used)} of your ${euro(res.budget)}. Expected lifetime profit: ${euro(profit)} before tax.`
+        : `${type}: no recommended site ${area}. ${whyEmpty(type)}`,
+      sites: res.picks.map((pick) => ({ id: pick.id, text: `${placeLabel(pick)}: ${euro(pick.npv)} profit, ${pick.points} point${pick.points === 1 ? "" : "s"}` })),
+    };
+  });
+}
+
+function chatShow(id, closeChat) {
+  if (!markers.has(id)) {
+    toast("This site is no longer in the results. Ask again for the current ranking.");
+    return;
+  }
+  closeChat(); // it would cover the site; the conversation stays
+  state.active = null; // selectPick() would close a site that is already open
+  selectPick(id, true);
+}
+
+// ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
 async function start() {
@@ -1632,6 +1843,11 @@ async function start() {
     await loadContext();
     applyLayers();
     run();
+    startSaved();
+    initChat({
+      places: [...places.values()].map((p) => p.label), kreise: D.candidates.kreise, standard: D.defaults.budget_eur,
+      explain: () => explain, facts: () => ({ kw: { AC: costFor("AC").kw_per_point, DC: costFor("DC").kw_per_point } }), current: chatCurrent, apply: chatApply, show: chatShow, result: chatResult, preview: chatPreview, save: chatSave,
+    });
     initTour({ state, map, missingInputs, activeTypes, setSidebar, setResults, setLayers, fitArea });
   } catch (error) {
     console.error("App failed to start", error);

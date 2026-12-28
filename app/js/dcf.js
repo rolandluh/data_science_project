@@ -45,7 +45,7 @@ export function internalRate(flow) {
   return (low + high) / 2;
 }
 
-function paybackYears(cumulative, flow) {
+export function paybackYears(cumulative, flow) {
   for (let t = 1; t < flow.length; t++) {
     if (cumulative[t - 1] < 0 && cumulative[t] >= 0) return t - 1 - cumulative[t - 1] / flow[t];
   }
@@ -103,22 +103,22 @@ export function valuation(site, fin = FINANCE) {
 // ---------------------------------------------------------------------------
 // Excel file
 // ---------------------------------------------------------------------------
-const EURO = '"€"#,##0;[Red]\\("€"#,##0\\);"-"';
-const EURO_KWH = '"€"0.000';
-const PERCENT = "0.0%";
-const NUMBER = '#,##0;[Red]\\(#,##0\\);"-"';
-const DECIMAL = "#,##0.0";
-const COLOR = { input: "FF0000FF", link: "FF008000", text: "FF000000", grey: "FF64748B", head: "FF1E3A8A", white: "FFFFFFFF" };
+export const EURO = '"€"#,##0;[Red]\\("€"#,##0\\);"-"';
+export const EURO_KWH = '"€"0.000';
+export const PERCENT = "0.0%";
+export const NUMBER = '#,##0;[Red]\\(#,##0\\);"-"';
+export const DECIMAL = "#,##0.0";
+export const COLOR = { input: "FF0000FF", link: "FF008000", text: "FF000000", grey: "FF64748B", head: "FF1E3A8A", white: "FFFFFFFF" };
 const fill = (argb) => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
 
-function columnLetter(n) {
+export function columnLetter(n) {
   let text = "";
   for (let k = n; k > 0; k = Math.floor((k - 1) / 26)) text = String.fromCharCode(65 + ((k - 1) % 26)) + text;
   return text;
 }
 
 // style: { bold, color, format, fill, align, wrap, size, italic }; value: a constant or { formula, result }
-function put(sheet, address, value, style = {}) {
+export function put(sheet, address, value, style = {}) {
   const cell = sheet.getCell(address);
   cell.value = value;
   cell.font = { name: "Arial", size: style.size || 10, bold: Boolean(style.bold), italic: Boolean(style.italic), color: { argb: style.color || COLOR.text } };
@@ -129,10 +129,10 @@ function put(sheet, address, value, style = {}) {
   return cell;
 }
 
-const heading = (sheet, row, text, columns) => {
+export const heading = (sheet, row, text, columns) => {
   for (let c = 1; c <= columns; c++) put(sheet, `${columnLetter(c)}${row}`, c === 1 ? text : null, { bold: true, color: COLOR.white, fill: COLOR.head });
 };
-const title = (sheet, text, sub) => {
+export const title = (sheet, text, sub) => {
   put(sheet, "A1", text, { bold: true, size: 15 });
   put(sheet, "A2", sub, { color: COLOR.grey });
 };

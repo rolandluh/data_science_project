@@ -8,6 +8,7 @@ export function openDatabase(file) {
   const db = new DatabaseSync(file);
   db.exec(`
     PRAGMA busy_timeout = 5000;
+    PRAGMA foreign_keys = ON;
     PRAGMA secure_delete = ON; -- overwrite deleted accounts in the file
     CREATE TABLE IF NOT EXISTS users (
       id            INTEGER PRIMARY KEY,
@@ -18,6 +19,11 @@ export function openDatabase(file) {
       token_version INTEGER NOT NULL DEFAULT 0,  -- raising it ends all sessions of the account
       created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       email_verified INTEGER NOT NULL DEFAULT 0  -- 1 = the owner opened the link in our email, or uses Google
+    ) STRICT;
+    -- The bookmarked sites of an account ("My sites"), one list as JSON. Deleting the account deletes its list
+    CREATE TABLE IF NOT EXISTS saved_sites (
+      user_id       INTEGER PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+      sites         TEXT NOT NULL
     ) STRICT;`);
   // Databases from before the email confirmation
   if (!db.prepare("PRAGMA table_info(users)").all().some((column) => column.name === "email_verified")) {
@@ -39,6 +45,9 @@ export function openDatabase(file) {
   const newPassword = db.prepare(`UPDATE users SET password_hash = ?, email_verified = 1, token_version = token_version + 1
                                   WHERE id = ? AND token_version = ? RETURNING *`);
   const remove = db.prepare("DELETE FROM users WHERE id = ?");
+  const savedSites = db.prepare("SELECT sites FROM saved_sites WHERE user_id = ?");
+  const saveSites = db.prepare(`INSERT INTO saved_sites (user_id, sites) VALUES (?, ?)
+                                ON CONFLICT (user_id) DO UPDATE SET sites = excluded.sites`);
   const all = db.prepare("SELECT * FROM users ORDER BY id");
   const ping = db.prepare("SELECT 1");
 
@@ -53,6 +62,8 @@ export function openDatabase(file) {
     /** For the link in our email, which proves the address. Undefined if the link was already used (`version` is old). */
     setPassword: ({ id, version, passwordHash }) => newPassword.get(passwordHash, id, version),
     deleteUser: (id) => remove.run(id),
+    savedSites: (userId) => JSON.parse(savedSites.get(userId)?.sites ?? "[]"),
+    saveSites: (userId, sites) => saveSites.run(userId, JSON.stringify(sites)),
     /** A complete copy in a new file, also while people log in. */
     backupTo: (file) => backup(db, file),
     allUsers: () => all.all(),

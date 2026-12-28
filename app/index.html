@@ -30,6 +30,9 @@
     </div>
     <div class="topbar-actions">
       <button id="logout" class="btn-ghost" type="button" hidden>Log out</button>
+      <button id="my-sites" class="btn-ghost my-sites" type="button" title="Your saved sites together" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21Z"/></svg><span class="my-sites-text">My sites</span> <b id="my-sites-count"></b>
+      </button>
       <button id="tour-start" class="btn-ghost" type="button" title="Step-by-step guide through the page" hidden>Guide</button>
       <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to dark mode" title="Toggle light / dark mode">
         <svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
@@ -231,6 +234,24 @@
           </div>
         </form>
       </dialog>
+      <!-- Chat (js/chat.js): fills in the inputs from a sentence -->
+      <button id="chat-open" class="chat-open" type="button" aria-controls="chat" aria-expanded="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z"/></svg>Ask
+      </button>
+      <section id="chat" class="chat" aria-label="Chat assistant" hidden>
+        <header class="chat-head">
+          <h2>Ask for sites</h2>
+          <button id="chat-new" class="btn-ghost small" type="button">New search</button>
+          <button id="chat-close" class="icon-btn" type="button" aria-label="Close the chat">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </header>
+        <div id="chat-log" class="chat-log" role="log" aria-live="polite" tabindex="0" aria-label="Conversation"></div>
+        <form id="chat-form" class="chat-form">
+          <input id="chat-input" type="text" maxlength="300" autocomplete="off" placeholder="e.g. top 5 DC, 5 km around Ulm" aria-label="Your question">
+          <button class="chat-send" type="submit">Send</button>
+        </form>
+      </section>
       <div id="toasts" class="toasts" aria-live="assertive"></div>
     </main>
 
@@ -294,6 +315,9 @@
     </button>
     <button type="button" data-tab="results-open" aria-controls="results">
       <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span id="tab-badge" class="tab-badge"></span></span>Results
+    </button>
+    <button id="my-sites-tab" type="button" aria-haspopup="dialog" hidden>
+      <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21Z"/></svg><span id="my-sites-badge" class="tab-badge"></span></span>My sites
     </button>
   </nav>
 

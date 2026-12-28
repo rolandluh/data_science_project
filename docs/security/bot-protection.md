@@ -18,6 +18,7 @@ Every visitor has a bucket with tokens. One request costs one token. Without a t
 | `auth` | All login actions together: log in, create account, guest, Google | 60 | 30 | 60 s |
 | `pages` | Everything except `/health` | 2000 | 1000 | 60 s |
 | `api` | Results from the database (`/api/`) | 120 | 60 | 60 s |
+| `saved` | Reading and saving the bookmarked sites (`/auth/saved`) | 240 | 120 | 60 s |
 | `errors` | Error reports of the pages (`/log-error`) | 60 | 30 | 60 s |
 
 Example for `password`: 10 attempts at once are fine, the 11th is refused. After 60 seconds 5 more are possible. One
@@ -51,6 +52,7 @@ Arcjet outage does not lock everybody out. Our own bucket still protects the log
 | Request | Where it is counted |
 |---|---|
 | Pages, map data, login check | `server/src/app.js`, bucket `pages` |
+| `/auth/saved` (saved sites of an account) | `server/src/routes/saved.routes.js`, bucket `saved` |
 | `/api/` and `/log-error` on the hosted site | The web server Caddy first asks `/auth/limit/api` or `/auth/limit/errors` (`deploy/Caddyfile`) |
 
 `/health` is not limited, because the monitoring must always get an answer. Arcjet is asked only for login actions; asking

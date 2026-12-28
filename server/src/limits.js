@@ -11,6 +11,8 @@ export const LIMITS = {
   pages: { capacity: 2000, refillRate: 1000, interval: 60 },
   // Results from the database (/api/): each question costs database time
   api: { capacity: 120, refillRate: 60, interval: 60 },
+  // Reading and saving the bookmarked sites (/auth/saved): the page waits a moment and sends several changes together
+  saved: { capacity: 240, refillRate: 120, interval: 60 },
   // Error reports of the pages (/log-error), so nobody can fill the log
   errors: { capacity: 60, refillRate: 30, interval: 60 },
 };

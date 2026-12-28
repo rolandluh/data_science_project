@@ -44,13 +44,19 @@
     font-size: 15px;
   }
 
+  /* "My sites" is in the tab bar: the title needs the space */
+  .my-sites {
+    display: none;
+  }
+
   /* Tab bar */
   .tabbar {
     position: relative;
     z-index: 1200;
     display: grid;
     flex: none;
-    grid-template-columns: repeat(4, 1fr);
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
     padding-bottom: env(safe-area-inset-bottom);
     background: var(--surface);
     border-top: 1px solid var(--border);
@@ -72,6 +78,10 @@
     border: 0;
     cursor: pointer;
     touch-action: manipulation;
+  }
+
+  .tabbar button[hidden] {
+    display: none;
   }
 
   .tabbar button.is-current {
@@ -330,6 +340,31 @@
     width: 40px !important;
     height: 40px !important;
     line-height: 40px !important;
+  }
+
+  /* Chat: full width above the tab bar; an open site or the layers would lie under its button */
+  .chat {
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    width: auto;
+    height: min(520px, calc(100% - 16px));
+  }
+
+  .chat-form input,
+  .chat-send {
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .chat-site,
+  .chat-options .btn-ghost {
+    min-height: 40px;
+  }
+
+  .popup-open .chat-open,
+  .layers-open .chat-open {
+    visibility: hidden;
   }
 }
 

@@ -36,6 +36,23 @@ export function newPassword(value) {
   return password;
 }
 
+const MAX_SITES = 100;
+const isNumber = (value, low, high) => typeof value === "number" && value >= low && value <= high;
+
+/** The bookmarked sites: only the known fields, so nobody can store anything else with us. */
+export function savedInput(body) {
+  const sites = body?.sites;
+  if (!Array.isArray(sites)) throw invalid("The list of sites is missing.");
+  if (sites.length > MAX_SITES) throw invalid(`You can save at most ${MAX_SITES} sites.`);
+  return sites.map((site) => {
+    const { id, lat, lon, type, points = null, on = true } = site ?? {};
+    const valid = Number.isInteger(id) && id >= 0 && isNumber(lat, 47, 50) && isNumber(lon, 7, 11) && ["AC", "DC"].includes(type)
+      && (points === null || (Number.isInteger(points) && isNumber(points, 1, 40))) && typeof on === "boolean";
+    if (!valid) throw invalid("One of the sites is not valid.");
+    return { id, lat, lon, type, points, on };
+  });
+}
+
 /** Where to go after the login: only a page of this website, never another one. */
 export function safeNext(next) {
   const base = "http://site.invalid";

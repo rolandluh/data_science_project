@@ -27,6 +27,7 @@ function welcome(user) {
   dialog.showModal();
 }
 
+/** Returns { name, guest, hasPassword }, or null without login server. */
 export async function initAccount() {
   const params = new URLSearchParams(location.search);
   const justLoggedIn = params.has("welcome");
@@ -39,10 +40,10 @@ export async function initAccount() {
   let user;
   try {
     const response = await fetch("/auth/me");
-    if (!response.ok) return;
+    if (!response.ok) return null;
     user = await response.json();
   } catch {
-    return; // no login server
+    return null; // no login server
   }
 
   if (justLoggedIn) welcome(user);
@@ -61,4 +62,5 @@ export async function initAccount() {
       toast("Logging out did not work. Please try again.");
     }
   });
+  return user;
 }
