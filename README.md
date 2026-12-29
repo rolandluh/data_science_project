@@ -12,6 +12,7 @@ profit with demand growth), and a greedy optimizer picks the most profitable sit
 ```
 app/                  Recommender page (static HTML/JS, Leaflet; no build step), see app/README.md
   js/optimizer.js     Erlang sizing, lifetime profit and greedy optimizer (mirrors src/optimize.py)
+ai/                   Training of the chat's language model and its test messages, see docs/chat_assistant.md
 explorer/             Earlier data explorer map (all input layers)
 data/
   raw/                Downloaded source files (git-ignored)
@@ -36,6 +37,7 @@ src/
   app_data.py         Browser files for the page
   page_files.py       Small border file for the page; on the server also ready-compressed copies
   serve.py            Local web server
+  assistant.py        Language model of the chat (optional)
 server/               Login server (Node.js, Express): accounts, Google login, rate limits, bot protection, monitoring
 tests/                pytest tests (python -m pytest tests)
 requirements.txt      Python packages (scikit-learn pinned: the saved models need the same version)
