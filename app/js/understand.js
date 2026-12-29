@@ -37,7 +37,7 @@ const NOT_A_TOWN = new Set(("bitte besten beste gerne gute guten zeige zeigen su
 
 const ABOUT_SITES = /standort|lade|laden|site|charg|spot|location|platz|plätze|stelle|orte|place|\btop\b|\bbest|umkreis|radius|\bkm\b|budget/;
 const EXPLAIN = /unterschied|difference|bedeute|\bmeans?\b|funktionier|\bhow (?:do|does|is|are|can)\b|\bwie (?:wird|werden|viel|kommt|geht)\b|steuer|\btax|\bwarum\b|\bwhy\b|\bwho\b|\bwer\b|account|konto|\bhow long\b|\balready\b|\bbereits\b|\bpoem\b|gedicht|\bjoke\b|\bwitz/;
-const AMOUNT = /(\d[\d.,]*)\s?(mio|million|m\b|k\b|tausend|thousand)?/g;
+const AMOUNT = /(\d[\d.,]*)\s?(mio|million|m(?!\p{L})|k(?!\p{L})|tausend|thousand)?/gu;
 
 const WHOLE_STATE = /\b(?:whole|entire|all(?: of)?(?: the)?|ganz(?:e[nmrs]?)?)\s+(?:of\s+)?(?:baden[\s-]*w|bw\b|state\b|land\b)|\beverywhere\b|überall|landesweit/;
 const TOWN_FACTS = /\b(?:bigger|larger|smaller|older|nicer|prettier|größer|grösser|kleiner|älter|schöner)\b.*\b(?:than|als)\b/; // about the towns, not about sites
@@ -256,9 +256,11 @@ export function createReader(places, kreise) {
     // Budgets, each with the charger type written next to it
     const budgets = [...rest.matchAll(AMOUNT)].map((m) => ({ value: amount(m), unit: m[2], start: m.index, end: m.index + m[0].length, text: m[0] }))
       .filter((b) => b.value >= (askedMoney || b.unit ? 1000 : 10000));
+    // "400k for the fast ones": the same as DC; the length stays the same for the positions below
+    const typed = rest.replace(/(?<!\p{L})(?:fast|rapid|quick|schnell\p{L}*|slow|normal\p{L}*|langsam\p{L}*)(?!\p{L})/gu, (word) => (/^(?:slow|normal|langsam)/.test(word) ? "ac" : "dc").padEnd(word.length));
     budgets.forEach((b, i) => {
-      const after = rest.slice(b.end, budgets[i + 1]?.start).match(/^[^\d,.;]{0,14}?\b(?:for|für|in|on)?\s*\b(ac|dc)\b/);
-      const before = rest.slice(budgets[i - 1]?.end || 0, b.start).match(/\b(ac|dc)\b[^\d,;]{0,14}$/);
+      const after = typed.slice(b.end, budgets[i + 1]?.start).match(/^[^\d,.;]{0,14}?\b(?:for|für|in|on)?\s*\b(ac|dc)\b/);
+      const before = typed.slice(budgets[i - 1]?.end || 0, b.start).match(/\b(ac|dc)\b[^\d,;]{0,14}$/);
       b.before = before?.[1];
       b.type = after?.[1] || b.before;
     });

@@ -170,6 +170,18 @@ def test_same_result_is_never_repeated_without_a_word(tmp_path):
     assert answer["type"] == "answer" and "stays the same" in answer["text"]
 
 
+@pytest.mark.parametrize("text, ac, dc", [("400k for the fast ones and 100k for the slow ones", 100_000, 400_000), ("ac for 200k and dc for 3 million", 200_000, 3_000_000),
+                                          ("100k ac and 900k dc", 100_000, 900_000), ("DC 1,5 Mio, AC 300k", 300_000, 1_500_000), ("fast 400k and slow 100k", 100_000, 400_000)])
+def test_two_budgets_are_never_swapped(tmp_path, text, ac, dc):
+    answer, = talk(tmp_path, f"{text}, 5 km around Ulm")
+    assert answer["type"] == "search" and answer["settings"]["budget"] == {"AC": ac, "DC": dc}
+
+
+def test_a_town_after_the_budget_is_not_a_unit(tmp_path):
+    answer, = talk(tmp_path, "AC 5 km, 500000, mühlacker oder Ulm")  # "m" of the town is not "million"
+    assert answer["settings"]["budget"]["AC"] == 500_000
+
+
 def test_split_in_own_words(tmp_path):
     *_, answer = talk(tmp_path, "both 5 km around Ulm, 1 million", "300k for AC")
     assert answer["type"] == "search" and answer["settings"]["budget"] == {"AC": 300_000, "DC": 700_000}
