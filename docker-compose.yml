@@ -78,6 +78,7 @@ services:
     command: ["gunicorn", "--chdir", "src", "--bind", "0.0.0.0:8000", "--workers", "2", "--threads", "4", "api:app"]
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://ev:${POSTGRES_PASSWORD}@db:5432/ev}
+      ASSISTANT_URL: ${ASSISTANT_URL:-} # empty = the chat uses its rules only
     volumes:
       - ev-logs:/opt/project/logs
     healthcheck:
@@ -85,6 +86,25 @@ services:
       interval: 60s
       timeout: 25s
       retries: 3
+
+  # Language model of the chat (src/assistant.py). Off unless .env sets COMPOSE_PROFILES=assistant and ASSISTANT_URL.
+  # For a server with 4 GB: it sleeps after 10 minutes without a message and then frees its memory, may never use more than
+  # mem_limit, and is the first program to be stopped if the server runs out of memory (oom_score_adj)
+  assistant:
+    profiles: [assistant]
+    image: ghcr.io/ggml-org/llama.cpp@sha256:f4f011fbe563d864a1cac994d9f12962c58ce6b2cc62eaf75da758a85e2fb6b2
+    restart: unless-stopped
+    command: ["-m", "/model/assistant.gguf", "--host", "0.0.0.0", "--port", "8099", "-c", "2048", "-np", "1", "-t", "2", "-tb", "2",
+              "--cache-ram", "0", "--sleep-idle-seconds", "600", "--no-ui"]
+    volumes:
+      - ./assistant-model:/model:ro
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 2
+    oom_score_adj: 900
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "2" }
 
   # Imports the team's data on the first start (./seed), then refreshes every REFRESH_INTERVAL_DAYS (src/refresh.py)
   scheduler:

@@ -230,5 +230,12 @@ export function createConversation(understand, standard, simple = () => null, ab
     return next();
   }
 
-  return { say, reset: () => { reset(); total = towns = null; suggested = []; notes.length = 0; } };
+  // Would another reader help with this message? Not for "yes", small talk, questions about the result or an answer that is understood
+  function open(text, current = null) {
+    if (isYes(text) || asked === "split" || (asked && wantsStandard(text)) || simple(text)) return false;
+    if (asked) return Object.keys(understand(text, asked)).length === 1;
+    return !(current && (/€/.test(text) || aboutResult(text, understand(text))));
+  }
+
+  return { say, open, asked: () => asked, reset: () => { reset(); total = towns = null; suggested = []; notes.length = 0; } };
 }

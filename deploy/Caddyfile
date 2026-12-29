@@ -26,6 +26,13 @@
 		reverse_proxy api:8000
 	}
 
+	# Language model of the chat (src/assistant.py): only for visitors of the page, because every message costs computing time
+	handle /api/assistant {
+		import login_required
+		import limited api
+		reverse_proxy api:8000
+	}
+
 	# Results from the database (Flask, src/api.py)
 	handle /api/* {
 		import limited api

@@ -259,8 +259,11 @@ export function createReader(places, kreise) {
     budgets.forEach((b, i) => {
       const after = rest.slice(b.end, budgets[i + 1]?.start).match(/^[^\d,.;]{0,14}?\b(?:for|für|in|on)?\s*\b(ac|dc)\b/);
       const before = rest.slice(budgets[i - 1]?.end || 0, b.start).match(/\b(ac|dc)\b[^\d,;]{0,14}$/);
-      b.type = after?.[1] || before?.[1];
+      b.before = before?.[1];
+      b.type = after?.[1] || b.before;
     });
+    // "AC for 200k and DC for 3 million": every type stands before its amount
+    if (budgets.length === 2 && budgets[0].before && budgets[1].before && budgets[0].before !== budgets[1].before) budgets.forEach((b) => { b.type = b.before; });
     if (budgets.length >= 2) {
       const first = budgets[0].type || (budgets[1].type === "ac" ? "dc" : "ac");
       out[`budget_${first}_eur`] = budgets[0].value;
@@ -278,7 +281,7 @@ export function createReader(places, kreise) {
       text = text.replace(/\b([ad])[ .]c\b/g, "$1c").replace(/\p{L}{3,}/gu, (word) => ["both", "beide", "fast", "slow", "normal", "schnell", "langsam"].find((key) => mistakes(word, key) <= 1) || word);
     }
     const ac = /\bac\b|\bnormal|langsam|\bslow/.test(text);
-    const dc = /\bdc\b|schnell|\bfast\b|\brapid/.test(text);
+    const dc = /\bdc\b|schnell|\bfast\b|\brapid|\bquick (?:charg|power)|\bhigh[\s-]power|\bhpc\b/.test(text);
     if (/\bbeide|\bboth\b/.test(text) || (ac && dc)) out.charger = "both";
     else if (ac || dc) out.charger = ac ? "ac" : "dc";
 

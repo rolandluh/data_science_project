@@ -11,6 +11,7 @@ Run on the server:       gunicorn --chdir src api:app   (docker-compose.yml, ser
     GET  /api/candidates/<id>    one candidate site
     GET  /api/stations           existing charging stations
                                  ?bbox=west,south,east,north  ?min_kw=50  ?limit=100  ?offset=0
+    GET  /api/assistant          is the language model of the chat on?   POST: what does a chat message mean? (src/assistant.py)
     POST /log-error              error reports of the web pages -> logs/error.log
 
 The connection string comes from DATABASE_URL (or .env.local, see src/load_database.py). The map does not depend on
@@ -26,6 +27,7 @@ import psycopg
 from flask import Flask, abort, jsonify, request
 from psycopg.rows import dict_row
 
+import assistant
 from error_log import log_error, log_frontend_report
 from load_database import database_url
 
@@ -204,6 +206,17 @@ def stations():
     rows = query(f"SELECT lat, lon, points, kw, operator, city FROM app_stations WHERE {condition} "
                  "ORDER BY row_id LIMIT %s OFFSET %s", (*params, limit, offset))
     return answer(rows, total, limit, offset)
+
+
+@app.get("/api/assistant")
+def assistant_status():
+    return jsonify(on=assistant.is_on())
+
+
+@app.post("/api/assistant")
+def assistant_answer():
+    settings = assistant.read_message(request.get_data())
+    return (jsonify(error="the assistant is not available right now"), 503) if settings is None else jsonify(settings)
 
 
 @app.post("/log-error")

@@ -212,6 +212,25 @@ border file and a compressed `.gz` copy of every file the pages read, before a r
 these copies instead of compressing the files again for every visitor. For a release that is already online, the scheduler
 adds missing copies at its next check (when it starts, then every 15 minutes). The results are not computed again.
 
+## Language model of the chat (optional, off by default)
+
+The chat reads messages with rules. A trained language model (`ai/train_assistant.ipynb`, 986 MB) can help with messages the
+rules do not fully understand. Without it, or if it is slow or busy, the chat uses its rules only.
+
+1. Copy the model to the server: `assistant-model/assistant.gguf` in the project folder (not in Git).
+2. In `.env`: `COMPOSE_PROFILES=assistant` and `ASSISTANT_URL=http://assistant:8099`.
+3. `docker compose up -d`. Check: `docker compose ps` and `docker stats --no-stream`.
+
+Off again: put a `#` before both lines, then `docker compose stop assistant && docker compose up -d`.
+
+**Memory.** Measured on a team laptop with 2 processor threads: 1.7 GB while it works, 22 MB while it sleeps (after 10 minutes
+without a message), about 3 seconds to wake up, 0.9 seconds per message (median). On a server with 4 GB this is tight: the model
+may use at most 2 GB and is stopped first when memory runs out, but a message during the monthly refresh wakes it. Look at
+`free -h` before switching it on; 8 GB is comfortable. The speed on the server itself has not been measured yet.
+
+**Quality** (`node ai/compare_chat.mjs`, 29 Dec 2026), 40 messages that were not seen while building: rules 68 %, rules and
+model 85 %. The messages were made up for this test, not written by real visitors, so real use can give other numbers.
+
 ## Settings (`.env`, template `deploy/.env.example`)
 
 | Setting | Default | Meaning |

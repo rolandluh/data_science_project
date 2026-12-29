@@ -37,3 +37,6 @@ account-backups/
 
 # Built from docs/devops_changes.md by docs/make_devops_changes_pdf.py; stays on the computer
 docs/devops_changes.pdf
+
+# Language model of the chat (986 MB), copied to the server by hand
+assistant-model/

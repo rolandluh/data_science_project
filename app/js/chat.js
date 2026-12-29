@@ -1,10 +1,11 @@
 // The chat window: shows the conversation of js/conversation.js, lets the page fill in the settings and shows the best
-// sites. Everything runs in the browser, nothing is sent anywhere. The last messages are kept in this browser until the
+// sites. The rules run in the browser; only if the language model is switched on, unclear messages go to our server. The last messages are kept in this browser until the
 // user deletes them or logs out (js/account.js).
 import { byId, storage } from "./util.js";
 import { createReader } from "./understand.js";
 import { createConversation, otherRadii } from "./conversation.js";
 import { findExplanation, simpleAnswer } from "./answers.js";
+import { askAssistant, assistantIsOn, checked, combine, unclear, understood } from "./assistant.js";
 import { answerResults, compareAreas } from "./results.js";
 
 const SHOWN = 3; // sites listed when the question names no number
@@ -23,8 +24,16 @@ export function initChat(page) {
   const log = byId("chat-log");
   const input = byId("chat-input");
   const open = byId("chat-open");
-  // The one place to change when the language model answers instead of the key words: it must return the same fields
-  const understand = createReader(page.places, page.kreise);
+  const rules = createReader(page.places, page.kreise);
+  let helped = null; // { text, answer }: what the language model made of the current message
+  const understand = (text, asked = "") => (helped?.text === text ? combine(rules(text, asked), checked(helped.answer, text, rules), asked) : rules(text, asked));
+  // No "Do you mean ...?" if the model says the message is about something else
+  understand.similar = (text, everywhere) => (helped?.text === text && helped.answer.action === "other" && !everywhere ? [] : rules.similar(text, everywhere));
+  let fresh = false; // after "New search" the settings of the last search no longer count
+  const current = () => (fresh ? null : page.current());
+  let modelOn = false;
+  let waiting = false;
+  assistantIsOn().then((on) => { modelOn = on; });
   const conversation = createConversation(understand, page.standard, (text) => simpleAnswer(text, page.explain(), page.facts()),
     (text, heard) => answerResults(text, heard, page.result()), page.minimum);
 
@@ -126,6 +135,7 @@ export function initChat(page) {
   function showResult(answer) {
     const item = bubble("bot", answer.text);
     const parts = page.apply(answer.settings);
+    fresh = false;
     parts.forEach((part) => {
       item.append(Object.assign(document.createElement("p"), { textContent: part.text }));
       if (!part.sites.length) return;
@@ -142,14 +152,36 @@ export function initChat(page) {
     if (parts.length === 1 && parts[0].sites.length) buttons(item, AFTER, send);
   }
 
-  function send(text) {
+  // Asks the language model only if the rules leave words over
+  async function askModel(text) {
+    if (!modelOn || !conversation.open(text, current())) return;
+    const { place, kreise = [] } = rules(text, conversation.asked());
+    if (!unclear(text, [place || [], kreise.map((i) => page.kreise[i].name)].flat(2))) return;
+    const dots = bubble("bot", "…");
+    dots.classList.add("greeting"); // not part of the history
+    toEnd();
+    const answer = await askAssistant(text);
+    dots.remove();
+    if (answer) helped = { text, answer };
+  }
+
+  async function send(text) {
+    if (waiting) return;
     if (RESTART.test(text)) {
+      fresh = true;
       restart();
       return;
     }
     log.querySelectorAll(".chat-options").forEach((row) => row.remove()); // old suggestions no longer fit
     bubble("user", text);
-    const answer = conversation.say(text, page.current());
+    waiting = true;
+    helped = null;
+    await askModel(text);
+    waiting = false;
+    const asked = conversation.asked();
+    const guessed = helped ? understood(rules(text, asked), understand(text, asked)) : "";
+    if (guessed) bubble("bot", guessed);
+    const answer = conversation.say(text, current());
     if (answer.type === "search") showResult(answer);
     else if (answer.type === "compare") showComparison(answer);
     else if (answer.type === "result") showAbout(answer);
@@ -158,7 +190,7 @@ export function initChat(page) {
     else {
       const entry = findExplanation(text, page.explain());
       if (entry) bubble("bot", `${entry.title}: ${entry.text || entry.items.join(" ")}`);
-      else buttons(bubble("bot", page.current() ? "I cannot answer that. You can ask about the sites I found, or change the search, for example “now 20 km”." : `I cannot answer that. ${HELP}`), page.current() ? AFTER : EXAMPLES, send);
+      else buttons(bubble("bot", current() ? "I cannot answer that. You can ask about the sites I found, or change the search, for example “now 20 km”." : `I cannot answer that. ${HELP}`), current() ? AFTER : EXAMPLES, send);
     }
     keep();
     toEnd();
@@ -185,13 +217,14 @@ export function initChat(page) {
   byId("chat-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const text = input.value.trim();
-    if (!text) return;
+    if (!text || waiting) return;
     input.value = "";
     send(text);
   });
   open.addEventListener("click", () => toggle(true));
   byId("chat-close").addEventListener("click", () => toggle(false));
   byId("chat-new").addEventListener("click", () => {
+    fresh = true;
     restart();
     input.focus();
   });

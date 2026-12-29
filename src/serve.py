@@ -6,8 +6,10 @@ Only this computer can open the pages, and hidden files (.env.local with the dat
 """
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import json
 import sys
 
+import assistant
 from error_log import log_frontend_report
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,7 +40,29 @@ class Handler(SimpleHTTPRequestHandler):
             del self.headers["If-Modified-Since"]
         return super().send_head()
 
+    def send_json(self, data):
+        body = json.dumps(data).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/api/assistant":
+            self.send_json({"on": assistant.is_on()})
+            return
+        super().do_GET()
+
     def do_POST(self):
+        if self.path == "/api/assistant":
+            length = min(int(self.headers.get("Content-Length") or 0), MAX_BODY)
+            answer = assistant.read_message(self.rfile.read(length))
+            if answer is None:
+                self.send_error(503)
+            else:
+                self.send_json(answer)
+            return
         if self.path != "/log-error":
             self.send_error(404)
             return
