@@ -1,8 +1,9 @@
 // The chat window: shows the conversation of js/conversation.js, lets the page fill in the settings and shows the best
-// sites. Everything runs in the browser, nothing is sent anywhere.
-import { byId } from "./util.js";
+// sites. Everything runs in the browser, nothing is sent anywhere. The last messages are kept in this browser until the
+// user deletes them or logs out (js/account.js).
+import { byId, storage } from "./util.js";
 import { createReader } from "./understand.js";
-import { createConversation } from "./conversation.js";
+import { createConversation, otherRadii } from "./conversation.js";
 import { findExplanation, simpleAnswer } from "./answers.js";
 import { answerResults, compareAreas } from "./results.js";
 
@@ -10,11 +11,13 @@ const SHOWN = 3; // sites listed when the question names no number
 const LISTED_MAX = 10; // the rest is in the ranking
 const EXAMPLES = ["Top 5 fast chargers, 5 km around Stuttgart, 2 million", "Beste AC-Standorte im Landkreis Tübingen", "What does lifetime profit mean?"];
 const AFTER = ["Why is the first one so good?", "How much do they cost together?", "Save the first one"]; // suggestions after a search
+const HISTORY = "chat"; // key in the browser storage
+const HISTORY_MAX = 60; // messages
 const RESTART = /^(?:please |bitte )?(?:start (?:again|over|new)|restart|reset|new search|neu(?:e suche| starten| anfangen)|von vorne)(?: please| bitte)?[\s.!]*$/i;
 const HELP = "I find good sites for charging stations. Tell me a town or Landkreis, a radius, AC or DC, and your budget. If something is missing, I ask.";
 
 // page: { places, kreise, standard, explain(), facts() -> { kw: { AC, DC } }, current(), apply(settings) -> [{ type, text, sites: [{ id, text }] }], show(id),
-//   result() -> the current result for js/results.js, preview(settings) -> the same for other settings, save(ids) -> number of new ones }
+//   minimum() -> { AC, DC } cost of the smallest site, result() -> the current result for js/results.js, preview(settings) -> the same for other settings, save(ids) -> number of new ones }
 export function initChat(page) {
   const panel = byId("chat");
   const log = byId("chat-log");
@@ -23,7 +26,7 @@ export function initChat(page) {
   // The one place to change when the language model answers instead of the key words: it must return the same fields
   const understand = createReader(page.places, page.kreise);
   const conversation = createConversation(understand, page.standard, (text) => simpleAnswer(text, page.explain(), page.facts()),
-    (text, heard) => answerResults(text, heard, page.result()));
+    (text, heard) => answerResults(text, heard, page.result()), page.minimum);
 
   function bubble(who, text) {
     const item = document.createElement("div");
@@ -41,6 +44,47 @@ export function initChat(page) {
       row.append(button);
     });
     item.append(row);
+  }
+  // Only the texts are kept: after a data update a site can have another number, so old sites cannot be opened
+  function keep() {
+    const messages = [...log.querySelectorAll(".chat-bubble:not(.greeting)")].slice(-HISTORY_MAX).map((item) => ({
+      who: item.classList.contains("user") ? "user" : "bot",
+      parts: [...item.querySelectorAll("p, li")].map((part) => ({ site: part.tagName === "LI", text: part.textContent })),
+    }));
+    storage.set(HISTORY, JSON.stringify(messages));
+    showDelete();
+  }
+  function showDelete() {
+    if (log.querySelector(".chat-history")) return;
+    const row = Object.assign(document.createElement("div"), { className: "chat-history hint", textContent: "Kept in this browser only. " });
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "btn-ghost small", textContent: "Delete history" });
+    button.addEventListener("click", () => {
+      storage.remove(HISTORY);
+      log.replaceChildren();
+      restart();
+      input.focus();
+    });
+    row.append(button);
+    log.prepend(row);
+  }
+  function showEarlier() {
+    let messages = [];
+    try {
+      messages = JSON.parse(storage.get(HISTORY, "[]"));
+      if (!Array.isArray(messages) || !messages.every((m) => Array.isArray(m?.parts))) messages = [];
+    } catch {
+      /* unreadable: start without history */
+    }
+    messages.forEach(({ who, parts }) => {
+      const item = bubble(who === "user" ? "user" : "bot", "");
+      let list = null;
+      parts.forEach(({ site, text }) => {
+        if (site && !list) item.append(list = document.createElement("ol"));
+        if (!site) list = null;
+        (site ? list : item).append(Object.assign(document.createElement(site ? "li" : "p"), { textContent: text }));
+      });
+    });
+    if (messages.length) showDelete();
   }
   const toEnd = () => { log.scrollTop = log.scrollHeight; };
 
@@ -93,6 +137,8 @@ export function initChat(page) {
         item.append(Object.assign(document.createElement("p"), { className: "hint", textContent: "The complete ranking is under Results." }));
       }
     });
+    const { place, radius } = answer.settings;
+    if (place && parts.every((part) => !part.sites.length)) buttons(item, otherRadii(radius), send); // nothing found: one click to a larger area
     if (parts.length === 1 && parts[0].sites.length) buttons(item, AFTER, send);
   }
 
@@ -114,19 +160,26 @@ export function initChat(page) {
       if (entry) bubble("bot", `${entry.title}: ${entry.text || entry.items.join(" ")}`);
       else buttons(bubble("bot", page.current() ? "I cannot answer that. You can ask about the sites I found, or change the search, for example “now 20 km”." : `I cannot answer that. ${HELP}`), page.current() ? AFTER : EXAMPLES, send);
     }
+    keep();
     toEnd();
   }
 
+  // Earlier messages stay above the new search
   function restart() {
     conversation.reset();
-    log.replaceChildren();
-    buttons(bubble("bot", HELP), EXAMPLES, send);
+    log.querySelectorAll(".chat-options, .greeting, .chat-divider").forEach((row) => row.remove());
+    if (log.querySelector(".chat-bubble")) log.append(Object.assign(document.createElement("p"), { className: "chat-divider hint", textContent: "New search" }));
+    const greeting = bubble("bot", HELP);
+    greeting.classList.add("greeting");
+    buttons(greeting, EXAMPLES, send);
+    toEnd();
   }
   function toggle(visible) {
     panel.hidden = !visible;
     open.hidden = visible;
     open.setAttribute("aria-expanded", String(visible));
     (visible ? input : open).focus({ preventScroll: true });
+    if (visible) toEnd();
   }
 
   byId("chat-form").addEventListener("submit", (event) => {
@@ -147,6 +200,7 @@ export function initChat(page) {
     event.stopPropagation(); // Escape also closes an open site on the map (app.js)
     toggle(false);
   });
+  showEarlier();
   restart();
   open.hidden = false;
 }

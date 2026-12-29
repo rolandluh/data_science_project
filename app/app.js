@@ -13,7 +13,7 @@ import { downloadSites } from "./js/export.js";
 import { openValuation } from "./js/valuation.js";
 import { findSaved, initSaved, relinkSaved, savedSites, toggleSaved, updateSaved } from "./js/savedSites.js";
 import { openMySites, refreshMySites } from "./js/mySites.js";
-import { optimize as optimizeType, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM, servedPerYear } from "./js/optimizer.js";
+import { optimize as optimizeType, investment, sizes, sizeSite, curvesFor, bestSize, hourSlots, discount, BASE_YEAR, M_PER_DEG_LAT, mPerDegLon, distanceM, servedPerYear } from "./js/optimizer.js";
 
 const account = initAccount(); // greeting and log-out button, without waiting for the data
 
@@ -1347,7 +1347,7 @@ function whyEmpty(type) {
   const res = results[type];
   return !res || !activeTypes().includes(type) ? `${type} is not selected.` :
     res.inArea === 0 ? `There are no ${type} candidates in this area. Try a larger area.` :
-      res.profitable === 0 ? "No site in this area is profitable with these prices and costs. Try a larger area, or change prices and costs under Budget, Detailed." :
+      res.profitable === 0 ? "No site in this area is profitable with these prices and costs, so another budget would not help. Try a larger area, or change prices and costs under Budget, Detailed." :
         `The cheapest profitable ${type} site needs ${euro(res.cheapest)}, the budget is ${euro(res.budget)}. Raise the budget.`;
 }
 
@@ -1846,7 +1846,7 @@ async function start() {
     startSaved();
     initChat({
       places: [...places.values()].map((p) => p.label), kreise: D.candidates.kreise, standard: D.defaults.budget_eur,
-      explain: () => explain, facts: () => ({ kw: { AC: costFor("AC").kw_per_point, DC: costFor("DC").kw_per_point } }), current: chatCurrent, apply: chatApply, show: chatShow, result: chatResult, preview: chatPreview, save: chatSave,
+      explain: () => explain, facts: () => ({ kw: { AC: costFor("AC").kw_per_point, DC: costFor("DC").kw_per_point } }), minimum: () => Object.fromEntries(TYPES.map((type) => [type, investment(sizes(state.maxPts[type])[0], costFor(type))])), current: chatCurrent, apply: chatApply, show: chatShow, result: chatResult, preview: chatPreview, save: chatSave,
     });
     initTour({ state, map, missingInputs, activeTypes, setSidebar, setResults, setLayers, fitArea });
   } catch (error) {

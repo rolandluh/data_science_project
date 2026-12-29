@@ -6,8 +6,8 @@ import { createConversation } from "../../app/js/conversation.js";
 import { findExplanation, simpleAnswer } from "../../app/js/answers.js";
 import { answerResults } from "../../app/js/results.js";
 
-const { places, kreise, standard, explain, talk, result, facts } = JSON.parse(readFileSync(process.argv[2], "utf8"));
-const conversation = createConversation(createReader(places, kreise), standard, (text) => simpleAnswer(text, explain, facts), (text, heard) => answerResults(text, heard, result));
+const { places, kreise, standard, explain, talk, result, facts, minimum } = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const conversation = createConversation(createReader(places, kreise), standard, (text) => simpleAnswer(text, explain, facts), (text, heard) => answerResults(text, heard, result), () => minimum);
 let current = null; // the settings of the page
 process.stdout.write(JSON.stringify(talk.map((text) => {
   const answer = conversation.say(text, current);

@@ -10,12 +10,13 @@ import pytest
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="Node.js not installed")
 
 ROOT = Path(__file__).resolve().parents[1]
-PLACES = ["Stuttgart", "Ulm", "Tübingen", "Reutlingen", "Freiburg im Breisgau", "Aalen", "Weil am Rhein", "Weil der Stadt", "Forst"]
-KREISE = [{"name": "Tübingen", "type": "Landkreis"}, {"name": "Reutlingen", "type": "Landkreis"}, {"name": "Ulm", "type": "Stadtkreis"}]
+PLACES = ["Stuttgart", "Ulm", "Tübingen", "Reutlingen", "Freiburg im Breisgau", "Aalen", "Weil am Rhein", "Weil der Stadt", "Forst", "Baden-Baden", "Badenweiler"]
+KREISE = [{"name": "Tübingen", "type": "Landkreis"}, {"name": "Reutlingen", "type": "Landkreis"}, {"name": "Ulm", "type": "Stadtkreis"},
+          {"name": "Ostalbkreis", "type": "Landkreis"}, {"name": "Rems-Murr-Kreis", "type": "Landkreis"}, {"name": "Enzkreis", "type": "Landkreis"}]
 
 
 def talk(tmp_path, *texts, result=None, kw=(11, 150)):
-    case = {"places": PLACES, "kreise": KREISE, "standard": {"AC": 500_000, "DC": 2_000_000}, "talk": texts, "result": result, "facts": {"kw": dict(zip(("AC", "DC"), kw))},
+    case = {"places": PLACES, "kreise": KREISE, "standard": {"AC": 500_000, "DC": 2_000_000}, "minimum": {"AC": 7_000, "DC": 95_000}, "talk": texts, "result": result, "facts": {"kw": dict(zip(("AC", "DC"), kw))},
             "explain": json.loads((ROOT / "app/explain.json").read_text(encoding="utf-8"))}
     path = tmp_path / "case.json"
     path.write_text(json.dumps(case), encoding="utf-8")
@@ -61,6 +62,140 @@ def test_landkreise_need_no_radius(tmp_path):
 def test_ambiguous_town_is_asked(tmp_path):
     ask, = talk(tmp_path, "DC 5 km around Weil, 1 million")
     assert ask["type"] == "ask" and {"Weil am Rhein", "Weil der Stadt"} <= set(ask["options"])
+
+
+@pytest.mark.parametrize("name", ["Baden-Baden", "baden baden", "BadenBaden", "badan baden"])
+def test_hyphenated_town_in_every_spelling(tmp_path, name):
+    alone, = talk(tmp_path, name)
+    assert (alone["type"], alone["asked"]) == ("ask", "radius")
+    _, answered = talk(tmp_path, "I want to build chargers", name)
+    assert answered["asked"] == "radius"
+    search, = talk(tmp_path, f"DC around {name} within 5 km, 1 million")
+    assert search["type"] == "search" and search["settings"]["place"] == "Baden-Baden"
+
+
+@pytest.mark.parametrize("text", ["badeeen", "abden baden", "abden bande", "find chargers in abden bande"])
+def test_badly_misspelled_town_is_offered_not_guessed(tmp_path, text):
+    ask, chosen = talk(tmp_path, text, "Baden-Baden")
+    assert ask["asked"] == "place" and "Baden-Baden" in ask["options"]
+    assert chosen["asked"] == "radius" and "Baden-Baden" in chosen["text"]
+
+
+def test_yes_accepts_a_single_suggestion(tmp_path):
+    ask, yes = talk(tmp_path, "abden bande", "yes")
+    assert ask["options"] == ["Baden-Baden"]
+    assert yes["asked"] == "radius" and "Baden-Baden" in yes["text"]
+
+
+@pytest.mark.parametrize("text", ["write a poem", "tell me a joke", "I like pizza in the evening"])
+def test_other_topics_get_no_town_suggestion(tmp_path, text):
+    answer, = talk(tmp_path, text)
+    assert answer["type"] == "other"
+
+
+@pytest.mark.parametrize("text, kreis", [("ostalbkreis", 3), ("ostalb", 3), ("ostaöbkries", 3), ("ostalbkries", 3), ("landkreis ostalb", 3),
+                                         ("rems murr kreis", 4), ("Rems-Murr", 4), ("enzkries", 5)])
+def test_landkreis_in_every_spelling(tmp_path, text, kreis):
+    alone, = talk(tmp_path, text)
+    assert alone["asked"] == "charger"
+    search, = talk(tmp_path, f"DC in {text}, 1 million")
+    assert search["type"] == "search" and search["settings"]["kreise"] == [kreis]
+
+
+def test_misspelled_landkreis_is_offered(tmp_path):
+    ask, yes = talk(tmp_path, "can u find ostbal", "yes")
+    assert ask["options"] == ["Ostalbkreis"] and yes["asked"] == "charger"
+    _, ask, search = talk(tmp_path, "DC 5 km around Ulm, 800k", "can u find ostbal", "yes")  # also after a finished search
+    assert ask["options"] == ["Ostalbkreis"]
+    assert search["type"] == "search" and search["settings"]["kreise"] == [3]
+
+
+def test_umkreis_is_a_radius_and_not_a_stadtkreis(tmp_path):
+    search, = talk(tmp_path, "DC 10 km Umkreis Ulm, 1 million")
+    assert (search["settings"]["place"], search["settings"]["radius"], search["settings"]["kreise"]) == ("Ulm", 10, [])
+
+
+@pytest.mark.parametrize("word", ["bnoth", "booth", "both", "beide", "moth", "both pelase"])
+def test_charger_type_with_a_typing_mistake(tmp_path, word):
+    *_, answer = talk(tmp_path, "5 km around Ulm", word)
+    assert answer["asked"] == "budget" and "AC and DC" in answer["text"]
+
+
+def test_budget_below_the_smallest_site_is_explained(tmp_path):
+    *_, small, both, only = talk(tmp_path, "5 km around Ulm", "both", "2k", "no i want 5k for the ac 10k for dc", "20k for AC and 300k for DC")
+    assert small["asked"] == "budget" and "€2,000 is not enough" in small["text"] and "€7,000" in small["text"]
+    assert both["asked"] == "budget" and "€5,000 is not enough" in both["text"] and "€10,000 is not enough" in both["text"]
+    assert only["type"] == "search" and only["settings"]["budget"] == {"AC": 20_000, "DC": 300_000}
+
+
+def test_one_budget_too_small_offers_only_the_other_type(tmp_path):
+    ask, search = talk(tmp_path, "5 km around Ulm, 50k for AC and 10k for DC", "Only AC")
+    assert ask["asked"] == "budget" and "Only AC" in ask["options"]
+    assert search["type"] == "search" and search["settings"]["charger"] == "ac" and search["settings"]["budget"]["AC"] == 50_000
+
+
+@pytest.mark.parametrize("text", ["yes", "yes pelase", "yess please", "ja bite", "ok do it", "yes use that", "standart budged pelase", "use teh standard"])
+def test_standard_budget_is_accepted_in_any_spelling(tmp_path, text):
+    *_, answer = talk(tmp_path, "5 km around Ulm", "both", text)
+    assert answer["type"] == "search" and answer["settings"]["budget"] == {"AC": 500_000, "DC": 2_000_000}
+
+
+@pytest.mark.parametrize("text", ["no", "yes but cheaper", "what is DC?", "yesterday"])
+def test_other_answers_are_not_a_yes(tmp_path, text):
+    *_, answer = talk(tmp_path, "5 km around Ulm", "both", text)
+    assert answer["asked"] == "budget"
+
+
+@pytest.mark.parametrize("text", ["increase the radius", "increse teh raduis", "a bigger area please", "größerer umkreis"])
+def test_larger_radius_without_a_number_is_asked(tmp_path, text):
+    _, ask, search = talk(tmp_path, "AC 2 km around Ulm, 15k", text, "10")
+    assert ask["asked"] == "radius" and "2 km now" in ask["text"] and ask["options"] == ["5 km", "10 km", "20 km"]
+    assert search["type"] == "search" and search["settings"]["radius"] == 10 and search["settings"]["budget"]["AC"] == 15_000
+
+
+def test_radius_changes_with_a_value(tmp_path):
+    _, to, double = talk(tmp_path, "AC 2 km around Ulm, 15k", "increase the radius to 10", "double the radius")
+    assert to["settings"]["radius"] == 10 and to["settings"]["count"] is None
+    assert double["settings"]["radius"] == 20
+
+
+def test_more_budget_without_a_number_is_asked(tmp_path):
+    _, ask, search = talk(tmp_path, "AC 2 km around Ulm, 15k", "increase the budget", "50k")
+    assert ask["asked"] == "budget" and "€15,000 now" in ask["text"]
+    assert search["type"] == "search" and search["settings"]["budget"]["AC"] == 50_000
+
+
+def test_same_result_is_never_repeated_without_a_word(tmp_path):
+    _, answer = talk(tmp_path, "AC 2 km around Ulm, 15k", "find me good places")
+    assert answer["type"] == "answer" and "stays the same" in answer["text"]
+
+
+def test_split_in_own_words(tmp_path):
+    *_, answer = talk(tmp_path, "both 5 km around Ulm, 1 million", "300k for AC")
+    assert answer["type"] == "search" and answer["settings"]["budget"] == {"AC": 300_000, "DC": 700_000}
+
+
+def test_text_copied_from_a_site_is_not_a_new_budget(tmp_path):
+    copied = ("can u please epxlain the earining of the {} site #1 Open-air car park in Ulm Expected to earn €1,061 more than it costs over 10 years, "
+              "before tax. The €11,000 investment is paid back after about 7.7 years.")
+    _, known, unknown = talk(tmp_path, SEARCH, copied.format("DC"), copied.format("AC"), result=[result()])
+    assert known["type"] == "result" and "DC site 1" in known["text"] and "paid back" in known["text"]
+    assert unknown["type"] == "answer" and "not in the current result" in unknown["text"]
+
+
+def test_state_name_is_not_a_town(tmp_path):
+    for state in ("Baden-Württemberg", "baden wurttemberg", "Baden-Wuerttemberg"):
+        ask, = talk(tmp_path, f"DC in {state}, 1 million")
+        assert ask["asked"] == "place"
+    ask, = talk(tmp_path, "DC in Badenweiler, 1 million")
+    assert ask["asked"] == "radius"
+
+
+@pytest.mark.parametrize("text, town", [("compare Ulm and baden baden", "Baden-Baden"), ("compare baden baden and Ulm", "Baden-Baden"),
+                                        ("compare Ulm and Weil am Rhein", "Weil am Rhein")])
+def test_second_town_with_two_words(tmp_path, text, town):
+    answer, = talk(tmp_path, f"{text}, DC, 5 km, 1 million")
+    assert answer["type"] == "compare" and {answer["settings"]["place"], answer["other"]} == {"Ulm", town}
 
 
 def test_unknown_town_is_never_guessed(tmp_path):
@@ -120,7 +255,7 @@ def test_budget_is_doubled_or_halved(tmp_path, text, budget):
 
 def test_whole_state(tmp_path):
     answer, = talk(tmp_path, "DC in ganz Baden-Württemberg, 5 Mio")
-    assert answer["type"] == "search" and answer["settings"]["kreise"] == [0, 1, 2]
+    assert answer["type"] == "search" and answer["settings"]["kreise"] == list(range(len(KREISE)))
 
 
 @pytest.mark.parametrize("text", ["make it cheaper", "remove that"])

@@ -1,5 +1,6 @@
 // Greeting after the login and the "Log out" button. Needs the login server (server/); with src/serve.py nothing shows.
 import { toast } from "./status.js";
+import { storage } from "./util.js";
 
 function greeting(name) {
   const hour = new Date().getHours();
@@ -57,6 +58,7 @@ export async function initAccount() {
     try {
       const response = await fetch("/auth/logout", { method: "POST" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      if (!user.guest) storage.remove("chat"); // the next person at this computer must not read the chat (js/chat.js)
       location.href = "/login/";
     } catch {
       toast("Logging out did not work. Please try again.");
